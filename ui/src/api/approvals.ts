@@ -1,5 +1,17 @@
-import type { Approval, ApprovalComment, Issue } from "@paperclipai/shared";
+import type { Approval, ApprovalComment, ApprovalReview, Issue } from "@paperclipai/shared";
 import { api } from "./client";
+
+export interface ApprovalReviewWithAgent extends ApprovalReview {
+  reviewerName: string | null;
+  reviewerRole: string | null;
+}
+
+export interface AgentSuccessRate {
+  total: number;
+  approved: number;
+  rejected: number;
+  rate: number;
+}
 
 export const approvalsApi = {
   list: (companyId: string, status?: string) =>
@@ -21,4 +33,7 @@ export const approvalsApi = {
   addComment: (id: string, body: string) =>
     api.post<ApprovalComment>(`/approvals/${id}/comments`, { body }),
   listIssues: (id: string) => api.get<Issue[]>(`/approvals/${id}/issues`),
+  listReviews: (id: string) => api.get<ApprovalReviewWithAgent[]>(`/approvals/${id}/reviews`),
+  agentSuccessRate: (agentId: string) =>
+    api.get<AgentSuccessRate>(`/agents/${encodeURIComponent(agentId)}/success-rate`),
 };

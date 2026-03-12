@@ -535,6 +535,8 @@ Terminal states: `done`, `cancelled`
 | GET    | `/api/approvals/:approvalId/issues`          | Issues linked to approval          |
 | GET    | `/api/approvals/:approvalId/comments`        | Approval comments                  |
 | POST   | `/api/approvals/:approvalId/comments`        | Add approval comment               |
+| GET    | `/api/approvals/:approvalId/reviews`         | List executive review assignments and votes |
+| POST   | `/api/approvals/:approvalId/reviews`         | Submit executive review vote (`decision`, `note`) |
 | POST   | `/api/approvals/:approvalId/request-revision`| Board asks for revision            |
 | POST   | `/api/approvals/:approvalId/resubmit`        | Resubmit revised approval          |
 | GET    | `/api/companies/:companyId/costs/summary`    | Company cost summary               |
@@ -544,6 +546,47 @@ Terminal states: `done`, `cancelled`
 | GET    | `/api/companies/:companyId/dashboard`        | Company health summary             |
 
 ---
+
+### Executive task review votes
+
+Executives do not approve `task_review` approvals via generic board approve/reject routes. They vote through the executive reviews endpoint:
+
+```json
+POST /api/approvals/{approvalId}/reviews
+{
+  "decision": "approved",
+  "note": "Short executive assessment."
+}
+```
+
+Allowed values:
+- `decision`: `approved`, `changes_requested`, or `rework_required`
+- `note`: optional markdown/plaintext rationale
+
+Decision meanings:
+- `approved`: no blocking fixes remain
+- `changes_requested`: small, bounded fixes; return to the same agent for revision
+- `rework_required`: substantial rework required; task is sent back through a fuller rewrite/review cycle
+
+Useful companion route:
+
+```text
+GET /api/approvals/{approvalId}/reviews
+```
+
+This returns the assigned executive reviewers and current vote state.
+
+If quorum is not yet reached, response shape is:
+
+```json
+{ "quorumReached": false, "finalDecision": null }
+```
+
+If the board reaches a final outcome, response shape is:
+
+```json
+{ "quorumReached": true, "finalDecision": "approved" }
+```
 
 ## Common Mistakes
 

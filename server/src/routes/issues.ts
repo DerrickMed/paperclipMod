@@ -7,6 +7,7 @@ import {
   createIssueLabelSchema,
   checkoutIssueSchema,
   createIssueSchema,
+  EXECUTIVE_ROLES,
   linkIssueApprovalSchema,
   updateIssueSchema,
 } from "@paperclipai/shared";
@@ -15,6 +16,9 @@ import { validate } from "../middleware/validate.js";
 import {
   accessService,
   agentService,
+  approvalService,
+  companyService,
+  executiveReviewService,
   goalService,
   heartbeatService,
   issueApprovalService,
@@ -28,6 +32,24 @@ import { assertCompanyAccess, getActorInfo } from "./authz.js";
 import { shouldWakeAssigneeOnCheckout } from "./issues-checkout-wakeup.js";
 
 const MAX_ATTACHMENT_BYTES = Number(process.env.PAPERCLIP_ATTACHMENT_MAX_BYTES) || 10 * 1024 * 1024;
+
+async function resolveCommentAuthor(
+  actor: { actorType: string; actorId: string; agentId: string | null },
+  runId: string | undefined,
+  companyId: string,
+  heartbeat: ReturnType<typeof heartbeatService>,
+): Promise<{ agentId?: string; userId?: string }> {
+  if (actor.agentId) {
+    return { agentId: actor.agentId };
+  }
+  if (runId) {
+    const run = await heartbeat.getRun(runId);
+    if (run && run.companyId === companyId && run.agentId) {
+      return { agentId: run.agentId };
+    }
+  }
+  return { userId: actor.actorType === "user" ? actor.actorId : undefined };
+}
 const ALLOWED_ATTACHMENT_CONTENT_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -41,6 +63,7 @@ export function issueRoutes(db: Db, storage: StorageService) {
   const svc = issueService(db);
   const access = accessService(db);
   const heartbeat = heartbeatService(db);
+  const companySvc = companyService(db);
   const agentsSvc = agentService(db);
   const projectsSvc = projectService(db);
   const goalsSvc = goalService(db);
@@ -464,6 +487,103 @@ export function issueRoutes(db: Db, storage: StorageService) {
       return;
     }
     assertCompanyAccess(req, existing.companyId);
+
+    // Closure-verification gate: agents cannot close issues without executive review
+    if (
+      req.body.status === "done" &&
+      existing.status !== "done" &&
+      req.actor.type === "agent"
+    ) {
+      const company = await companySvc.getById(existing.companyId);
+      const actingAgent =
+        req.actor.agentId && req.actor.type === "agent"
+          ? await agentsSvc.getById(req.actor.agentId)
+          : null;
+      const actorRole = (actingAgent?.role ?? "").toLowerCase();
+      const isExecutiveActor = (EXECUTIVE_ROLES as readonly string[]).includes(actorRole);
+
+      // Executive review gate (multi-reviewer C-suite approval)
+      if (company?.requireExecutiveReviewForTasks && !isExecutiveActor) {
+        const execReview = executiveReviewService(db);
+        const approvalsSvc = approvalService(db);
+        const issueApprovals = issueApprovalService(db);
+        const linkedApprovals = await issueApprovals.listApprovalsForIssue(id);
+        const existingPendingTaskReview =
+          linkedApprovals.find((approval) => approval.type === "task_review" && approval.status === "pending") ??
+          null;
+
+        if (existing.status !== "in_review") {
+          await svc.update(id, { status: "in_review" });
+        }
+
+        const approval =
+          existingPendingTaskReview ??
+          (await approvalsSvc.create(existing.companyId, {
+            type: "task_review",
+            requestedByAgentId: req.actor.agentId ?? undefined,
+            payload: {
+              issueId: id,
+              sourceAgentId: req.actor.agentId,
+              issueSummary: existing.title,
+            },
+          }));
+
+        if (approval) {
+          if (!existingPendingTaskReview) {
+            await issueApprovals.link(id, approval.id, {
+              agentId: req.actor.agentId ?? undefined,
+            });
+
+            const actor = getActorInfo(req);
+            await logActivity(db, {
+              companyId: existing.companyId,
+              actorType: actor.actorType,
+              actorId: actor.actorId,
+              agentId: actor.agentId,
+              runId: actor.runId,
+              action: "approval.created",
+              entityType: "approval",
+              entityId: approval.id,
+              details: { type: "task_review", issueId: id },
+            });
+
+            const result = await execReview.createTaskReview(existing.companyId, approval.id, req.actor.agentId!);
+
+            if (result.missingRoles.length > 0) {
+              logger.warn(
+                { approvalId: approval.id, missingRoles: result.missingRoles },
+                "Executive review board incomplete — CEO notified to hire missing roles",
+              );
+            }
+          }
+        }
+
+        res.status(202).json({
+          message: existingPendingTaskReview
+            ? "Task is already awaiting executive review. Reusing the existing review request."
+            : "Task submitted for executive review. All executives (CEO, CFO, CCO, CMO) must approve before completion.",
+          approvalId: approval?.id,
+          suggestedStatus: "in_review",
+        });
+        return;
+      }
+
+      // Legacy board approval gate
+      if (company?.requireBoardApprovalForClosingIssues) {
+        if (existing.status !== "in_review") {
+          req.body.status = "in_review";
+        }
+        res.status(403).json({
+          error: "Board approval required to close issues. Issue moved to in_review for verification.",
+          suggestedStatus: "in_review",
+        });
+        if (existing.status !== "in_review") {
+          await svc.update(id, { status: "in_review" });
+        }
+        return;
+      }
+    }
+
     const assigneeWillChange =
       (req.body.assigneeAgentId !== undefined && req.body.assigneeAgentId !== existing.assigneeAgentId) ||
       (req.body.assigneeUserId !== undefined && req.body.assigneeUserId !== existing.assigneeUserId);
@@ -529,6 +649,8 @@ export function issueRoutes(db: Db, storage: StorageService) {
     }
 
     const actor = getActorInfo(req);
+    const runId = req.header("x-paperclip-run-id");
+    const commentAuthor = await resolveCommentAuthor(actor, runId, issue.companyId, heartbeat);
     const hasFieldChanges = Object.keys(previous).length > 0;
     await logActivity(db, {
       companyId: issue.companyId,
@@ -549,10 +671,7 @@ export function issueRoutes(db: Db, storage: StorageService) {
 
     let comment = null;
     if (commentBody) {
-      comment = await svc.addComment(id, commentBody, {
-        agentId: actor.agentId ?? undefined,
-        userId: actor.actorType === "user" ? actor.actorId : undefined,
-      });
+      comment = await svc.addComment(id, commentBody, commentAuthor);
 
       await logActivity(db, {
         companyId: issue.companyId,
@@ -819,6 +938,8 @@ export function issueRoutes(db: Db, storage: StorageService) {
     if (!(await assertAgentRunCheckoutOwnership(req, res, issue))) return;
 
     const actor = getActorInfo(req);
+    const runId = req.header("x-paperclip-run-id");
+    const commentAuthor = await resolveCommentAuthor(actor, runId, issue.companyId, heartbeat);
     const reopenRequested = req.body.reopen === true;
     const interruptRequested = req.body.interrupt === true;
     const isClosed = issue.status === "done" || issue.status === "cancelled";
@@ -902,10 +1023,7 @@ export function issueRoutes(db: Db, storage: StorageService) {
       }
     }
 
-    const comment = await svc.addComment(id, req.body.body, {
-      agentId: actor.agentId ?? undefined,
-      userId: actor.actorType === "user" ? actor.actorId : undefined,
-    });
+    const comment = await svc.addComment(id, req.body.body, commentAuthor);
 
     await logActivity(db, {
       companyId: currentIssue.companyId,

@@ -1,4 +1,4 @@
-import type { IssuePriority, IssueStatus } from "../constants.js";
+import type { IssuePriority, IssueStatus, MarketingWorkType } from "../constants.js";
 import type { Goal } from "./goal.js";
 import type { Project, ProjectWorkspace } from "./project.js";
 
@@ -72,6 +72,11 @@ export interface Issue {
   identifier: string | null;
   requestDepth: number;
   billingCode: string | null;
+  marketingCampaignId: string | null;
+  marketingChannelId: string | null;
+  marketingAudienceSegmentId: string | null;
+  marketingExperimentId: string | null;
+  marketingWorkType: MarketingWorkType | null;
   assigneeAdapterOverrides: IssueAssigneeAdapterOverrides | null;
   startedAt: Date | null;
   completedAt: Date | null;

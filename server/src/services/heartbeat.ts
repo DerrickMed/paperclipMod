@@ -2,11 +2,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
+import { EXECUTIVE_ROLES } from "@paperclipai/shared";
 import {
   agents,
   agentRuntimeState,
   agentTaskSessions,
   agentWakeupRequests,
+  approvals,
+  approvalReviews,
+  goals,
   heartbeatRunEvents,
   heartbeatRuns,
   costEvents,
@@ -21,8 +25,13 @@ import { getServerAdapter, runningProcesses } from "../adapters/index.js";
 import type { AdapterExecutionResult, AdapterInvocationMeta, AdapterSessionCodec } from "../adapters/index.js";
 import { createLocalAgentJwt } from "../agent-auth-jwt.js";
 import { parseObject, asBoolean, asNumber, appendWithCap, MAX_EXCERPT_BYTES } from "../adapters/utils.js";
+import { agentSkillService } from "./agent-skills.js";
 import { secretService } from "./secrets.js";
 import { resolveDefaultAgentWorkspaceDir } from "../home-paths.js";
+import { marketingActivationService } from "./marketing-activation.js";
+import { marketingMetricsService } from "./marketing/metrics.js";
+import { marketingCampaignService } from "./marketing/campaigns.js";
+import { apiManagementService } from "./marketing/api-management.js";
 
 const MAX_LIVE_LOG_CHUNK_BYTES = 8 * 1024;
 const HEARTBEAT_MAX_CONCURRENT_RUNS_DEFAULT = 1;
@@ -30,9 +39,27 @@ const HEARTBEAT_MAX_CONCURRENT_RUNS_MAX = 10;
 const DEFERRED_WAKE_CONTEXT_KEY = "_paperclipWakeContext";
 const startLocksByAgent = new Map<string, Promise<void>>();
 const REPO_ONLY_CWD_SENTINEL = "/__paperclip_repo_only__";
+const SKILL_DIR_ADAPTER_TYPES = new Set(["claude_local", "codex_local", "cursor", "opencode_local", "pi_local"]);
 
 function appendExcerpt(prev: string, chunk: string) {
   return appendWithCap(prev, chunk, MAX_EXCERPT_BYTES);
+}
+
+function sanitizeWindowsDbText(value: string | null | undefined) {
+  if (typeof value !== "string") return value ?? null;
+  return value;
+}
+
+function sanitizeWindowsDbValue(value: unknown): unknown {
+  if (typeof value === "string") return sanitizeWindowsDbText(value);
+  if (value instanceof Date) return value;
+  if (Array.isArray(value)) return value.map((item) => sanitizeWindowsDbValue(item));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, sanitizeWindowsDbValue(item)]),
+    );
+  }
+  return value;
 }
 
 function normalizeMaxConcurrentRuns(value: unknown) {
@@ -92,6 +119,259 @@ export type ResolvedWorkspaceForRun = {
 
 function readNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+function buildAssignedSkillsPrompt(skills: Array<{ slug: string; name: string; description: string | null }>) {
+  if (skills.length === 0) return "";
+  return [
+    "MarketingOs assigned skills for this run:",
+    ...skills.map((skill) =>
+      skill.description
+        ? `- ${skill.name} ($${skill.slug}): ${skill.description}`
+        : `- ${skill.name} ($${skill.slug})`,
+    ),
+    "Use these SOPs when relevant to the current task.",
+    "",
+    "",
+  ].join("\n");
+}
+
+function buildMarketingContextPrompt(
+  overview: {
+    campaigns: { total: number; active: number; planned: number; completed: number };
+    assets: { scheduled: number; published: number; drafts: number };
+    experiments: { running: number; planned: number; completed: number };
+    metrics: Record<string, number>;
+    recentInsights: Array<{ title: string; summary: string | null }>;
+    upcomingCalendar: Array<{ title: string; scheduledFor: Date | null; status: string }>;
+  },
+  campaigns: Array<{ name: string; objective: string; status: string }>,
+  agentRole: string | null,
+  configuredTools: Array<{ id: string; label: string; configured: boolean }> = [],
+) {
+  const hasData =
+    overview.campaigns.total > 0 ||
+    overview.assets.scheduled + overview.assets.published + overview.assets.drafts > 0 ||
+    Object.values(overview.metrics).some((v) => v > 0) ||
+    overview.upcomingCalendar.length > 0 ||
+    campaigns.length > 0;
+
+  const lines: string[] = ["MarketingOs marketing context for this run:"];
+
+  if (overview.campaigns.total > 0) {
+    lines.push(
+      `Campaigns: ${overview.campaigns.active} active, ${overview.campaigns.planned} planned, ${overview.campaigns.completed} completed (${overview.campaigns.total} total)`,
+    );
+  }
+  if (campaigns.length > 0) {
+    lines.push(
+      "Active/planned campaigns:",
+      ...campaigns.slice(0, 5).map((c) => `- [${c.status}] ${c.name}: ${c.objective}`),
+    );
+  }
+
+  const assetTotal = overview.assets.scheduled + overview.assets.published + overview.assets.drafts;
+  if (assetTotal > 0) {
+    lines.push(
+      `Content: ${overview.assets.scheduled} scheduled, ${overview.assets.published} published, ${overview.assets.drafts} drafts`,
+    );
+  }
+
+  const metricEntries = Object.entries(overview.metrics).filter(([, v]) => v > 0);
+  if (metricEntries.length > 0) {
+    lines.push(
+      "Metrics (last 30d):",
+      ...metricEntries.map(([k, v]) => `- ${k}: ${v}`),
+    );
+  }
+
+  if (overview.upcomingCalendar.length > 0) {
+    lines.push(
+      "Upcoming calendar:",
+      ...overview.upcomingCalendar.slice(0, 5).map((a) => {
+        const when = a.scheduledFor ? new Date(a.scheduledFor).toISOString().slice(0, 10) : "unscheduled";
+        return `- ${a.title} (${when}, ${a.status})`;
+      }),
+    );
+  }
+
+  if (overview.recentInsights.length > 0) {
+    lines.push(
+      "Recent insights:",
+      ...overview.recentInsights.slice(0, 3).map((i) => `- ${i.title}${i.summary ? `: ${i.summary}` : ""}`),
+    );
+  }
+
+  lines.push("Use campaigns, calendar, and metrics to prioritize work and align outputs.");
+
+  const contentRoles = new Set(["content_writer", "content_strategist", "pm", "general", "distribution", "researcher"]);
+  const metricRoles = new Set(["cmo", "researcher"]);
+  const isCmo = agentRole === "cmo";
+  const isContentAgent = contentRoles.has(agentRole ?? "");
+  const canIngestMetrics = metricRoles.has(agentRole ?? "");
+
+  if (isCmo || isContentAgent || canIngestMetrics) {
+    lines.push("");
+    lines.push(
+      "IMPORTANT: Always use the Paperclip API as the primary way to store marketing work. Do NOT create local .md files for strategies, briefs, plans, or reports — put them in the API (campaigns, content-assets, insights, experiments, metrics). Local files are only for agent workspace docs (AGENTS.md, HEARTBEAT.md).",
+    );
+    lines.push("You can create and update marketing entities via the Paperclip API (use your agent API key as Bearer token):");
+    if (isCmo) {
+      lines.push(
+        "- POST /api/companies/{companyId}/marketing/campaigns — create campaigns (name, objective, status, startDate, endDate, leadAgentId, etc.)",
+        "- PATCH /api/marketing/campaigns/{campaignId} — update campaigns. Assemble the final marketing strategy in the campaign: set brief (full strategy text), status to planned when ready. The board launches campaigns only after human approval (Launch button).",
+      );
+    }
+    if (canIngestMetrics) {
+      lines.push(
+        "- POST /api/companies/{companyId}/marketing/metrics — ingest metrics (metricType, metricValue, occurredAt, campaignId, channelId, etc.)",
+      );
+    }
+    if (isContentAgent || isCmo) {
+      lines.push(
+        "- POST /api/companies/{companyId}/marketing/content-assets — create content for the calendar (title, contentType, status, scheduledFor, campaignId, channelId, etc.)",
+        "- PATCH /api/marketing/content-assets/{assetId} — update content assets (status, scheduledFor, publishedAt, etc.)",
+        "- PATCH /api/marketing/campaigns/{campaignId} — update campaign brief with assembled strategy. When strategy is complete, set status to planned so the board can review and Launch.",
+      );
+    }
+
+    // Marketing tools execution (Twitter, Reddit, LinkedIn, etc.)
+    const ready = configuredTools.filter((t) => t.configured);
+    const notReady = configuredTools.filter((t) => !t.configured);
+    if (ready.length > 0) {
+      lines.push(
+        "",
+        "External marketing tools — execute via API:",
+        "- POST /api/companies/{companyId}/marketing/tools/{toolId}/execute — body: { input: { ... }, campaignId?: string }",
+        "Configured and ready to use:",
+        ...ready.map((t) => `  - toolId: "${t.id}" (${t.label})`),
+      );
+      lines.push(
+        'Tool-specific inputs: twitter_x publish: { text: "..." }, twitter_x search: { query: "...", maxResults?: N },',
+        'reddit publish: { subreddit: "...", title: "...", text: "..." }, reddit search: { query: "..." },',
+        'linkedin publish: { text: "...", articleUrl?: "..." }, nanobanana image: { prompt: "..." }, nanobanana video: { prompt: "..." }.',
+        "Use these tools to actually post content, search trends, and distribute campaigns. Do not just create tasks — execute the tools when content is ready.",
+      );
+    }
+    if (notReady.length > 0) {
+      lines.push(
+        "",
+        "Tools not yet configured (API keys needed — create an issue to ask the board to configure them):",
+        ...notReady.map((t) => `  - ${t.label} (${t.id})`),
+      );
+    }
+
+    const executiveRoles = new Set<string>(EXECUTIVE_ROLES as readonly string[]);
+    const isExecutive = executiveRoles.has(agentRole ?? "");
+    if (isExecutive) {
+      lines.push(
+        "",
+        "Agent hiring and delegation (executive authority):",
+        "- POST /api/companies/{companyId}/agent-hires — hire a new agent. Body: { templateType, adapterType, model, name, ... }",
+        "  Available templateTypes: content_writer, content_strategist, seo_specialist, social_media_manager, growth_hacker, creative_agent, researcher, analytics_agent, paid_media_agent, email_marketing_agent",
+        "  Use adapterType: \"claude\" or \"openclaw-gateway\", model: the same model you use.",
+        "- GET /api/companies/{companyId}/marketing/agent-templates/{templateType}/hire-draft — get a pre-filled hire payload for a template",
+        "- UI links like /RII/issues/RII-99 are browser-only links for comments. They are never API routes. For API calls always use /api/...",
+        "- Executive priority rule: before starting any non-review work, check pending approvals assigned to you and vote them first.",
+        '- If PAPERCLIP_WAKE_REASON is "executive_board_incomplete", immediately create hire requests for each missing executive role via POST /api/companies/{companyId}/agent-hires. Do not create a duplicate task_review.',
+        '- If PAPERCLIP_WAKE_REASON is "task_review_requested", review the linked approval and issue, leave a short executive comment, and submit your vote via POST /api/approvals/{approvalId}/reviews.',
+        '- Use decision="approved" only when no blocking fixes remain.',
+        '- Use decision="changes_requested" for small, bounded fixes that should go back to the same agent without a full redo.',
+        '- Use decision="rework_required" when the work needs substantial rework, new execution, or another full executive review round after rewrite.',
+        "If you need a specialist agent (e.g. Social Media Manager to handle posting, Creative Agent for visuals), hire them.",
+        "Assign tasks to agents: POST /api/companies/{companyId}/issues with assigneeAgentId set to the target agent ID.",
+        "List existing agents: GET /api/companies/{companyId}/agents — check who is available before hiring duplicates.",
+      );
+    }
+
+    lines.push(
+      "",
+      "Common APIs available to all marketing agents:",
+      "- POST /api/companies/{companyId}/issues — create tasks/issues (title, description, status, assigneeAgentId, priority, marketingCampaignId, etc.)",
+      "- PATCH /api/issues/{issueId} — update issue status, assignee, etc.",
+      "- POST /api/issues/{issueId}/comments — add comments to issues (body text). Use comments to share progress, findings, analysis — not local files.",
+      "- POST /api/companies/{companyId}/marketing/insights — create insights (title, summary, insightType, campaignId, etc.)",
+      "- POST /api/companies/{companyId}/marketing/experiments — create experiments (name, hypothesis, status, campaignId, etc.)",
+      "Check the content calendar before scheduling; avoid overlaps. Record metrics when campaigns or content perform.",
+      "",
+      "ACTION BIAS: Do not just plan — execute. If content is ready and a tool is configured, post it. If a tool is not configured, create an issue asking the board to set up API keys. If you need a specialist agent, hire one. Move tasks to done when complete.",
+    );
+  } else if (agentRole) {
+    lines.push("");
+    lines.push(
+      "IMPORTANT: Always use the Paperclip API to store marketing work — do NOT create local .md files for plans, reports, or analysis. Put deliverables in the API (insights, experiments, issues, comments).",
+    );
+    const ready = configuredTools.filter((t) => t.configured);
+    if (ready.length > 0) {
+      lines.push(
+        "You can execute marketing tools via: POST /api/companies/{companyId}/marketing/tools/{toolId}/execute — body: { input: { ... } }",
+        "Available tools: " + ready.map((t) => `${t.id} (${t.label})`).join(", "),
+      );
+    }
+    lines.push(
+      "You can read the content calendar and metrics. CMO creates campaigns; content agents populate the calendar and post via tools.",
+    );
+  }
+
+  lines.push("", "");
+  return lines.join("\n");
+}
+
+function buildGoalsPrompt(
+  goalRows: Array<{
+    id: string;
+    title: string;
+    description: string | null;
+    status: string;
+    level: string;
+    parentId: string | null;
+    ownerAgentId: string | null;
+  }>,
+) {
+  if (goalRows.length === 0) return "";
+
+  const activeStatuses = new Set(["active", "planned"]);
+  const primaryGoal =
+    goalRows.find((goal) => goal.level === "company" && activeStatuses.has(goal.status))
+    ?? goalRows.find((goal) => goal.level === "company")
+    ?? goalRows.find((goal) => goal.parentId == null)
+    ?? goalRows[0];
+
+  const supportingGoals = goalRows
+    .filter((goal) => goal.id !== primaryGoal.id && activeStatuses.has(goal.status))
+    .slice(0, 5);
+
+  return [
+    "MarketingOs company goals for this run:",
+    `Primary goal: ${primaryGoal.title}${primaryGoal.description ? ` -- ${primaryGoal.description}` : ""}`,
+    ...(supportingGoals.length > 0
+      ? [
+          "Active supporting goals:",
+          ...supportingGoals.map((goal) =>
+            `- [${goal.level}/${goal.status}] ${goal.title}${goal.description ? ` -- ${goal.description}` : ""}`,
+          ),
+        ]
+      : []),
+    "Treat these goals as high-priority operating context and align plans, issue work, and delegation to them.",
+    "",
+    "",
+  ].join("\n");
+}
+
+async function syncAssignedSkillsDir(
+  agentId: string,
+  skills: Array<{ slug: string; body: string }>,
+) {
+  const rootDir = path.join(resolveDefaultAgentWorkspaceDir(agentId), ".paperclip", "runtime-skills");
+  await fs.rm(rootDir, { recursive: true, force: true }).catch(() => {});
+  if (skills.length === 0) return null;
+  await fs.mkdir(rootDir, { recursive: true });
+  for (const skill of skills) {
+    const skillDir = path.join(rootDir, skill.slug);
+    await fs.mkdir(skillDir, { recursive: true });
+    await fs.writeFile(path.join(skillDir, "SKILL.md"), skill.body, "utf8");
+  }
+  return rootDir;
 }
 
 export function resolveRuntimeSessionParamsForWorkspace(input: {
@@ -200,6 +480,12 @@ export function shouldResetTaskSessionForWake(
 ) {
   const wakeReason = readNonEmptyString(contextSnapshot?.wakeReason);
   if (wakeReason === "issue_assigned") return true;
+  if (wakeReason === "executive_board_incomplete") return true;
+  if (wakeReason === "task_review_requested") return true;
+  if (wakeReason === "task_review_revision_requested") return true;
+  if (wakeReason === "task_review_rejected") return true;
+  if (wakeReason === "approval_resolved") return true;
+  if (wakeReason === "approval_requested") return true;
 
   const wakeSource = readNonEmptyString(contextSnapshot?.wakeSource);
   if (wakeSource === "timer") return true;
@@ -213,6 +499,12 @@ function describeSessionResetReason(
 ) {
   const wakeReason = readNonEmptyString(contextSnapshot?.wakeReason);
   if (wakeReason === "issue_assigned") return "wake reason is issue_assigned";
+  if (wakeReason === "executive_board_incomplete") return "wake reason is executive_board_incomplete";
+  if (wakeReason === "task_review_requested") return "wake reason is task_review_requested";
+  if (wakeReason === "task_review_revision_requested") return "wake reason is task_review_revision_requested";
+  if (wakeReason === "task_review_rejected") return "wake reason is task_review_rejected";
+  if (wakeReason === "approval_resolved") return "wake reason is approval_resolved";
+  if (wakeReason === "approval_requested") return "wake reason is approval_requested";
 
   const wakeSource = readNonEmptyString(contextSnapshot?.wakeSource);
   if (wakeSource === "timer") return "wake source is timer";
@@ -405,7 +697,12 @@ function resolveNextSessionState(input: {
 
 export function heartbeatService(db: Db) {
   const runLogStore = getRunLogStore();
+  const skillsSvc = agentSkillService(db);
   const secretsSvc = secretService(db);
+  const activationSvc = marketingActivationService(db);
+  const metricsSvc = marketingMetricsService(db);
+  const campaignsSvc = marketingCampaignService(db);
+  const apiMgmtSvc = apiManagementService(db);
 
   async function getAgent(agentId: string) {
     return db
@@ -711,9 +1008,12 @@ export function heartbeatService(db: Db) {
     status: string,
     patch?: Partial<typeof heartbeatRuns.$inferInsert>,
   ) {
+    const sanitizedPatch = patch
+      ? (sanitizeWindowsDbValue(patch) as Partial<typeof heartbeatRuns.$inferInsert>)
+      : undefined;
     const updated = await db
       .update(heartbeatRuns)
-      .set({ status, ...patch, updatedAt: new Date() })
+      .set({ status, ...sanitizedPatch, updatedAt: new Date() })
       .where(eq(heartbeatRuns.id, runId))
       .returning()
       .then((rows) => rows[0] ?? null);
@@ -772,8 +1072,8 @@ export function heartbeatService(db: Db) {
       stream: event.stream,
       level: event.level,
       color: event.color,
-      message: event.message,
-      payload: event.payload,
+      message: sanitizeWindowsDbText(event.message),
+      payload: sanitizeWindowsDbValue(event.payload) as Record<string, unknown> | undefined,
     });
 
     publishLiveEvent({
@@ -905,6 +1205,7 @@ export function heartbeatService(db: Db) {
       .where(inArray(heartbeatRuns.status, ["queued", "running"]));
 
     const reaped: string[] = [];
+    const retryAgentIds: string[] = [];
 
     for (const run of activeRuns) {
       if (runningProcesses.has(run.id)) continue;
@@ -938,12 +1239,29 @@ export function heartbeatService(db: Db) {
       await startNextQueuedRunForAgent(run.agentId);
       runningProcesses.delete(run.id);
       reaped.push(run.id);
+      retryAgentIds.push(run.agentId);
     }
 
     if (reaped.length > 0) {
       logger.warn({ reapedCount: reaped.length, runIds: reaped }, "reaped orphaned heartbeat runs");
     }
-    return { reaped: reaped.length, runIds: reaped };
+
+    // Auto-retry: re-enqueue wakeup for agents whose runs were lost
+    const uniqueRetryAgentIds = [...new Set(retryAgentIds)];
+    for (const agentId of uniqueRetryAgentIds) {
+      try {
+        await enqueueWakeup(agentId, {
+          source: "on_demand",
+          triggerDetail: "system",
+          reason: "auto_retry_after_process_lost",
+        });
+        logger.info({ agentId }, "auto-retry enqueued after process_lost");
+      } catch (err) {
+        logger.warn({ agentId, err }, "auto-retry enqueue failed (non-fatal)");
+      }
+    }
+
+    return { reaped: reaped.length, runIds: reaped, retried: uniqueRetryAgentIds.length };
   }
 
   async function updateRuntimeState(
@@ -957,7 +1275,8 @@ export function heartbeatService(db: Db) {
     const inputTokens = usage?.inputTokens ?? 0;
     const outputTokens = usage?.outputTokens ?? 0;
     const cachedInputTokens = usage?.cachedInputTokens ?? 0;
-    const additionalCostCents = Math.max(0, Math.round((result.costUsd ?? 0) * 100));
+    const isSubscription = result.billingType === "subscription";
+    const additionalCostCents = isSubscription ? 0 : Math.max(0, Math.round((result.costUsd ?? 0) * 100));
     const hasTokenUsage = inputTokens > 0 || outputTokens > 0 || cachedInputTokens > 0;
 
     await db
@@ -1240,10 +1559,102 @@ export function heartbeatService(db: Db) {
       const mergedConfig = issueAssigneeOverrides?.adapterConfig
         ? { ...config, ...issueAssigneeOverrides.adapterConfig }
         : config;
+      const companyGoals = await db
+        .select({
+          id: goals.id,
+          title: goals.title,
+          description: goals.description,
+          status: goals.status,
+          level: goals.level,
+          parentId: goals.parentId,
+          ownerAgentId: goals.ownerAgentId,
+        })
+        .from(goals)
+        .where(eq(goals.companyId, agent.companyId))
+        .orderBy(asc(goals.createdAt), asc(goals.id));
+      if (companyGoals.length > 0) {
+        const primaryGoal =
+          companyGoals.find((goal) => goal.level === "company" && goal.status === "active")
+          ?? companyGoals.find((goal) => goal.level === "company" && goal.status === "planned")
+          ?? companyGoals.find((goal) => goal.level === "company")
+          ?? companyGoals.find((goal) => goal.parentId == null)
+          ?? companyGoals[0];
+        context.paperclipGoals = companyGoals.map((goal) => ({
+          id: goal.id,
+          title: goal.title,
+          description: goal.description ?? null,
+          status: goal.status,
+          level: goal.level,
+          parentId: goal.parentId ?? null,
+          ownerAgentId: goal.ownerAgentId ?? null,
+        }));
+        context.paperclipPrimaryGoal = {
+          id: primaryGoal.id,
+          title: primaryGoal.title,
+          description: primaryGoal.description ?? null,
+          status: primaryGoal.status,
+          level: primaryGoal.level,
+        };
+      }
+      const assignedSkills = await skillsSvc.listEnabledAssignedSkills(agent.companyId, agent.id);
+      const assignedSkillsDir = await syncAssignedSkillsDir(
+        agent.id,
+        assignedSkills.map((skill) => ({ slug: skill.slug, body: skill.body })),
+      );
+      const promptPrefix = buildGoalsPrompt(companyGoals);
+      let marketingPrefix = "";
+      try {
+        const [overview, campaigns, toolStatuses] = await Promise.all([
+          metricsSvc.summary(agent.companyId),
+          campaignsSvc.list(agent.companyId),
+          apiMgmtSvc.listApiStatus(agent.companyId).catch(() => []),
+        ]);
+        const activeCampaigns = campaigns
+          .filter((c) => c.status === "active" || c.status === "planned")
+          .map((c) => ({ name: c.name, objective: c.objective, status: c.status }));
+        const configuredTools = toolStatuses.map((s) => ({
+          id: s.api.id,
+          label: s.api.label,
+          configured: s.configured,
+        }));
+        marketingPrefix = buildMarketingContextPrompt(overview, activeCampaigns, agent.role, configuredTools);
+        context.paperclipMarketingOverview = overview;
+      } catch (err) {
+        logger.warn({ companyId: agent.companyId, err }, "Failed to load marketing context for prompt");
+      }
+      const combinedPrefix = [promptPrefix, marketingPrefix].filter(Boolean).join("\n");
+      if (combinedPrefix.length > 0) {
+        const promptTemplate =
+          typeof mergedConfig.promptTemplate === "string" && mergedConfig.promptTemplate.trim().length > 0
+            ? mergedConfig.promptTemplate
+            : "You are agent {{agent.id}} ({{agent.name}}). Continue your MarketingOs work.";
+        mergedConfig.promptTemplate = `${combinedPrefix}${promptTemplate}`;
+      }
+      if (assignedSkills.length > 0) {
+        context.paperclipAssignedSkills = assignedSkills.map((skill) => ({
+          slug: skill.slug,
+          name: skill.name,
+          description: skill.description ?? null,
+          runtimeHints: skill.runtimeHints ?? null,
+        }));
+      }
+      if (assignedSkillsDir) {
+        context.paperclipAssignedSkillsDir = assignedSkillsDir;
+      }
+      if (assignedSkills.length > 0 && !SKILL_DIR_ADAPTER_TYPES.has(agent.adapterType)) {
+        const promptTemplate =
+          typeof mergedConfig.promptTemplate === "string" && mergedConfig.promptTemplate.trim().length > 0
+            ? mergedConfig.promptTemplate
+            : "You are agent {{agent.id}} ({{agent.name}}). Continue your MarketingOs work.";
+        mergedConfig.promptTemplate = `${buildAssignedSkillsPrompt(assignedSkills)}${promptTemplate}`;
+      }
       const { config: resolvedConfig, secretKeys } = await secretsSvc.resolveAdapterConfigForRuntime(
         agent.companyId,
         mergedConfig,
       );
+      if (assignedSkillsDir) {
+        resolvedConfig.paperclipAssignedSkillsDir = assignedSkillsDir;
+      }
       const onAdapterMeta = async (meta: AdapterInvocationMeta) => {
         if (meta.env && secretKeys.size > 0) {
           for (const key of secretKeys) {
@@ -1616,12 +2027,74 @@ export function heartbeatService(db: Db) {
     await startNextQueuedRunForAgent(promotedRun.agentId);
   }
 
+  async function getPendingExecutiveReviewForAgent(agentId: string, companyId: string) {
+    const row = await db
+      .select({
+        approvalId: approvalReviews.approvalId,
+        payload: approvals.payload,
+      })
+      .from(approvalReviews)
+      .innerJoin(approvals, eq(approvalReviews.approvalId, approvals.id))
+      .where(
+        and(
+          eq(approvalReviews.reviewerAgentId, agentId),
+          eq(approvalReviews.decision, "pending"),
+          eq(approvals.companyId, companyId),
+          eq(approvals.type, "task_review"),
+          eq(approvals.status, "pending"),
+        ),
+      )
+      .orderBy(asc(approvalReviews.createdAt))
+      .limit(1)
+      .then((rows) => rows[0] ?? null);
+
+    if (!row) return null;
+    const payload = parseObject(row.payload);
+    return {
+      approvalId: row.approvalId,
+      issueId: readNonEmptyString(payload.issueId),
+      sourceAgentId: readNonEmptyString(payload.sourceAgentId),
+    };
+  }
+
   async function enqueueWakeup(agentId: string, opts: WakeupOptions = {}) {
     const source = opts.source ?? "on_demand";
     const triggerDetail = opts.triggerDetail ?? null;
-    const contextSnapshot: Record<string, unknown> = { ...(opts.contextSnapshot ?? {}) };
-    const reason = opts.reason ?? null;
-    const payload = opts.payload ?? null;
+    let contextSnapshot: Record<string, unknown> = { ...(opts.contextSnapshot ?? {}) };
+    let reason = opts.reason ?? null;
+    let payload = opts.payload ?? null;
+
+    const agent = await getAgent(agentId);
+    if (!agent) throw notFound("Agent not found");
+    await activationSvc.assertActive(agent.companyId);
+
+    const isExecutiveAgent = (EXECUTIVE_ROLES as readonly string[]).includes((agent.role ?? "").toLowerCase());
+    const hasApprovalInContext =
+      Boolean(readNonEmptyString(contextSnapshot.approvalId)) ||
+      Boolean(readNonEmptyString(payload?.approvalId));
+    const isAlreadyApprovalWake =
+      reason === "task_review_requested" || reason === "executive_board_incomplete";
+    if (isExecutiveAgent && !hasApprovalInContext && !isAlreadyApprovalWake) {
+      const pendingReview = await getPendingExecutiveReviewForAgent(agent.id, agent.companyId);
+      if (pendingReview) {
+        reason = "task_review_requested";
+        contextSnapshot = {
+          ...contextSnapshot,
+          approvalId: pendingReview.approvalId,
+          reviewType: "task_completion",
+          wakeReason: "task_review_requested",
+          source: "executive.pending_review.priority",
+          ...(pendingReview.issueId ? { issueId: pendingReview.issueId, taskId: pendingReview.issueId } : {}),
+          ...(pendingReview.sourceAgentId ? { sourceAgentId: pendingReview.sourceAgentId } : {}),
+        };
+        payload = {
+          ...(payload ?? {}),
+          approvalId: pendingReview.approvalId,
+          ...(pendingReview.issueId ? { issueId: pendingReview.issueId } : {}),
+        };
+      }
+    }
+
     const {
       contextSnapshot: enrichedContextSnapshot,
       issueIdFromPayload,
@@ -1635,9 +2108,6 @@ export function heartbeatService(db: Db) {
       payload,
     });
     const issueId = readNonEmptyString(enrichedContextSnapshot.issueId) ?? issueIdFromPayload;
-
-    const agent = await getAgent(agentId);
-    if (!agent) throw notFound("Agent not found");
 
     if (
       agent.status === "paused" ||
@@ -1673,9 +2143,13 @@ export function heartbeatService(db: Db) {
       return null;
     }
 
+    const effectiveWakeReason = readNonEmptyString(enrichedContextSnapshot.wakeReason) ?? reason;
     const bypassIssueExecutionLock =
-      reason === "issue_comment_mentioned" ||
-      readNonEmptyString(enrichedContextSnapshot.wakeReason) === "issue_comment_mentioned";
+      effectiveWakeReason === "issue_comment_mentioned" ||
+      effectiveWakeReason === "task_review_requested" ||
+      effectiveWakeReason === "task_review_revision_requested" ||
+      effectiveWakeReason === "task_review_rejected" ||
+      effectiveWakeReason === "executive_board_incomplete";
 
     if (issueId && !bypassIssueExecutionLock) {
       const agentNameKey = normalizeAgentNameKey(agent.name);
@@ -2213,6 +2687,7 @@ export function heartbeatService(db: Db) {
 
       for (const agent of allAgents) {
         if (agent.status === "paused" || agent.status === "terminated" || agent.status === "pending_approval") continue;
+        if (!(await activationSvc.isActive(agent.companyId))) continue;
         const policy = parseHeartbeatPolicy(agent);
         if (!policy.enabled || policy.intervalSec <= 0) continue;
 

@@ -64,7 +64,7 @@ function normalizeMode(rawMode: string): "plan" | "ask" | null {
   return null;
 }
 
-function renderPaperclipEnvNote(env: Record<string, string>): string {
+function renderPaperclipRuntimeNote(env: Record<string, string>, cwd: string): string {
   const paperclipKeys = Object.keys(env)
     .filter((key) => key.startsWith("PAPERCLIP_"))
     .sort();
@@ -73,6 +73,11 @@ function renderPaperclipEnvNote(env: Record<string, string>): string {
     "Paperclip runtime note:",
     `The following PAPERCLIP_* environment variables are available in this run: ${paperclipKeys.join(", ")}`,
     "Do not assume these variables are missing without checking your shell environment.",
+    `Your current working directory for this run is: ${cwd}`,
+    "Use the live Paperclip API/runtime context as the source of truth for issues, approvals, agents, and company state when PAPERCLIP_API_URL and related ids are present.",
+    "Do not treat local markdown notes, memory files, or old workspace artifacts as authoritative task state unless you verify them against the live Paperclip context in this run.",
+    "Do not search guessed sibling directories or previously used project folders. Stay inside the current working directory unless the board explicitly tells you to inspect another path.",
+    "Do not claim an issue exists, is assigned, or has a status unless you verified it from the live Paperclip context/API in this run.",
     "",
     "",
   ].join("\n");
@@ -92,6 +97,7 @@ async function resolvePaperclipSkillsDir(): Promise<string | null> {
 
 type EnsureCursorSkillsInjectedOptions = {
   skillsDir?: string | null;
+  extraSkillDirs?: string[];
   skillsHome?: string;
   linkSkill?: (source: string, target: string) => Promise<void>;
 };
@@ -100,8 +106,12 @@ export async function ensureCursorSkillsInjected(
   onLog: AdapterExecutionContext["onLog"],
   options: EnsureCursorSkillsInjectedOptions = {},
 ) {
-  const skillsDir = options.skillsDir ?? await resolvePaperclipSkillsDir();
-  if (!skillsDir) return;
+  const paperclipSkillsDir = options.skillsDir ?? await resolvePaperclipSkillsDir();
+  const sourceDirs = [
+    paperclipSkillsDir,
+    ...(Array.isArray(options.extraSkillDirs) ? options.extraSkillDirs : []),
+  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  if (sourceDirs.length === 0) return;
 
   const skillsHome = options.skillsHome ?? cursorSkillsHome();
   try {
@@ -114,36 +124,37 @@ export async function ensureCursorSkillsInjected(
     return;
   }
 
-  let entries: Dirent[];
-  try {
-    entries = await fs.readdir(skillsDir, { withFileTypes: true });
-  } catch (err) {
-    await onLog(
-      "stderr",
-      `[paperclip] Failed to read Paperclip skills from ${skillsDir}: ${err instanceof Error ? err.message : String(err)}\n`,
-    );
-    return;
-  }
-
   const linkSkill = options.linkSkill ?? ((source: string, target: string) => fs.symlink(source, target));
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const source = path.join(skillsDir, entry.name);
-    const target = path.join(skillsHome, entry.name);
-    const existing = await fs.lstat(target).catch(() => null);
-    if (existing) continue;
-
+  for (const sourceDir of sourceDirs) {
+    let entries: Dirent[];
     try {
-      await linkSkill(source, target);
-      await onLog(
-        "stderr",
-        `[paperclip] Injected Cursor skill "${entry.name}" into ${skillsHome}\n`,
-      );
+      entries = await fs.readdir(sourceDir, { withFileTypes: true });
     } catch (err) {
       await onLog(
         "stderr",
-        `[paperclip] Failed to inject Cursor skill "${entry.name}" into ${skillsHome}: ${err instanceof Error ? err.message : String(err)}\n`,
+        `[paperclip] Failed to read Paperclip skills from ${sourceDir}: ${err instanceof Error ? err.message : String(err)}\n`,
       );
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const source = path.join(sourceDir, entry.name);
+      const target = path.join(skillsHome, entry.name);
+      const existing = await fs.lstat(target).catch(() => null);
+      if (existing) continue;
+
+      try {
+        await linkSkill(source, target);
+        await onLog(
+          "stderr",
+          `[paperclip] Injected Cursor skill "${entry.name}" into ${skillsHome}\n`,
+        );
+      } catch (err) {
+        await onLog(
+          "stderr",
+          `[paperclip] Failed to inject Cursor skill "${entry.name}" into ${skillsHome}: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+      }
     }
   }
 }
@@ -175,7 +186,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
   const cwd = effectiveWorkspaceCwd || configuredCwd || process.cwd();
   await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
-  await ensureCursorSkillsInjected(onLog);
+  await ensureCursorSkillsInjected(onLog, {
+    extraSkillDirs:
+      typeof config.paperclipAssignedSkillsDir === "string" ? [config.paperclipAssignedSkillsDir] : [],
+  });
 
   const envConfig = parseObject(config.env);
   const hasExplicitApiKey =
@@ -274,7 +288,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     );
   }
 
-  const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
+  const instructionsFilePathRaw = asString(config.instructionsFilePath, "").trim();
+  const instructionsFilePath = instructionsFilePathRaw
+    ? path.isAbsolute(instructionsFilePathRaw)
+      ? instructionsFilePathRaw
+      : path.resolve(cwd, instructionsFilePathRaw)
+    : "";
   const instructionsDir = instructionsFilePath ? `${path.dirname(instructionsFilePath)}/` : "";
   let instructionsPrefix = "";
   if (instructionsFilePath) {
@@ -325,7 +344,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     run: { id: runId, source: "on_demand" },
     context,
   });
-  const paperclipEnvNote = renderPaperclipEnvNote(env);
+  const paperclipEnvNote = renderPaperclipRuntimeNote(env, cwd);
   const prompt = `${instructionsPrefix}${paperclipEnvNote}${renderedPrompt}`;
 
   const buildArgs = (resumeSessionId: string | null) => {

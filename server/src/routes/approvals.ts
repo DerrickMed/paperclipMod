@@ -3,14 +3,19 @@ import type { Db } from "@paperclipai/db";
 import {
   addApprovalCommentSchema,
   createApprovalSchema,
+  EXECUTIVE_ROLES,
   requestApprovalRevisionSchema,
   resolveApprovalSchema,
   resubmitApprovalSchema,
+  submitApprovalReviewSchema,
 } from "@paperclipai/shared";
+import { agents } from "@paperclipai/db";
+import { eq } from "drizzle-orm";
 import { validate } from "../middleware/validate.js";
 import { logger } from "../middleware/logger.js";
 import {
   approvalService,
+  executiveReviewService,
   heartbeatService,
   issueApprovalService,
   logActivity,
@@ -326,6 +331,106 @@ export function approvalRoutes(db: Db) {
     });
 
     res.status(201).json(comment);
+  });
+
+  // ── Executive review board endpoints ─────────────────────────────
+
+  const execReview = executiveReviewService(db);
+
+  router.get("/approvals/:id/reviews", async (req, res) => {
+    const id = req.params.id as string;
+    const approval = await svc.getById(id);
+    if (!approval) {
+      res.status(404).json({ error: "Approval not found" });
+      return;
+    }
+    assertCompanyAccess(req, approval.companyId);
+    const reviews = await execReview.listReviews(id);
+    res.json(reviews);
+  });
+
+  router.post("/approvals/:id/reviews", validate(submitApprovalReviewSchema), async (req, res) => {
+    const id = req.params.id as string;
+    const approval = await svc.getById(id);
+    if (!approval) {
+      res.status(404).json({ error: "Approval not found" });
+      return;
+    }
+    assertCompanyAccess(req, approval.companyId);
+
+    if (approval.type !== "task_review") {
+      res.status(400).json({ error: "Reviews can only be submitted for task_review approvals" });
+      return;
+    }
+
+    if (approval.status !== "pending") {
+      res.status(409).json({ error: `Approval is already ${approval.status}` });
+      return;
+    }
+
+    let reviewerAgentId: string | null = null;
+    if (req.actor.type === "agent" && req.actor.agentId) {
+      reviewerAgentId = req.actor.agentId;
+    } else if (req.actor.type === "board") {
+      reviewerAgentId = typeof req.body.reviewerAgentId === "string" ? req.body.reviewerAgentId : null;
+    }
+
+    if (!reviewerAgentId) {
+      res.status(400).json({ error: "Reviewer agent ID required" });
+      return;
+    }
+
+    const normalizedNote = (req.body.note ?? "").toLowerCase();
+    const approvedWithBlockingLanguage =
+      req.body.decision === "approved" &&
+      /(mandatory fix|mandatory fixes|blocking|blocker|fix needed|fixes needed|changes requested|required before)/i.test(
+        normalizedNote,
+      );
+    if (approvedWithBlockingLanguage) {
+      res.status(400).json({
+        error: "Approved reviews cannot contain blocking or mandatory-fix language. Use changes_requested or rework_required.",
+      });
+      return;
+    }
+
+    const agent = await db
+      .select({ role: agents.role })
+      .from(agents)
+      .where(eq(agents.id, reviewerAgentId))
+      .then((rows) => rows[0] ?? null);
+
+    if (!agent || !(EXECUTIVE_ROLES as readonly string[]).includes(agent.role)) {
+      res.status(403).json({
+        error: `Only executive agents (${EXECUTIVE_ROLES.join(", ")}) can submit reviews`,
+      });
+      return;
+    }
+
+    try {
+      const result = await execReview.submitReview(id, reviewerAgentId, req.body.decision, req.body.note ?? null);
+      const actor = getActorInfo(req);
+      await logActivity(db, {
+        companyId: approval.companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        action: `approval.review_${req.body.decision}`,
+        entityType: "approval",
+        entityId: id,
+        details: { reviewerAgentId, decision: req.body.decision, quorumReached: result.quorumReached },
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : "Review submission failed",
+      });
+    }
+  });
+
+  router.get("/agents/:agentId/success-rate", async (req, res) => {
+    const agentId = req.params.agentId as string;
+    const stats = await execReview.computeSuccessRate(agentId);
+    res.json(stats);
   });
 
   return router;

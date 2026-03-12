@@ -9,7 +9,13 @@ import {
 } from "@paperclipai/shared";
 import { forbidden } from "../errors.js";
 import { validate } from "../middleware/validate.js";
-import { accessService, companyPortabilityService, companyService, logActivity } from "../services/index.js";
+import {
+  accessService,
+  companyPortabilityService,
+  companyService,
+  logActivity,
+  marketingActivationService,
+} from "../services/index.js";
 import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
 
 export function companyRoutes(db: Db) {
@@ -17,6 +23,7 @@ export function companyRoutes(db: Db) {
   const svc = companyService(db);
   const portability = companyPortabilityService(db);
   const access = accessService(db);
+  const activation = marketingActivationService(db);
 
   router.get("/", async (req, res) => {
     assertBoard(req);
@@ -129,10 +136,27 @@ export function companyRoutes(db: Db) {
     assertBoard(req);
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const company = await svc.update(companyId, req.body);
+    const { marketingActivationKey, ...updateData } = req.body as typeof req.body & {
+      marketingActivationKey?: string;
+    };
+    let company = await svc.update(companyId, updateData);
+    if ("marketingActivationKey" in req.body) {
+      company = await activation.activate(companyId, marketingActivationKey ?? "");
+    }
     if (!company) {
       res.status(404).json({ error: "Company not found" });
       return;
+    }
+    if ("marketingActivationKey" in req.body) {
+      await logActivity(db, {
+        companyId,
+        actorType: "user",
+        actorId: req.actor.userId ?? "board",
+        action: "company.marketing_activation_enabled",
+        entityType: "company",
+        entityId: companyId,
+        details: { marketingActivationStatus: "active" },
+      });
     }
     await logActivity(db, {
       companyId,
@@ -141,7 +165,30 @@ export function companyRoutes(db: Db) {
       action: "company.updated",
       entityType: "company",
       entityId: companyId,
-      details: req.body,
+      details: {
+        ...updateData,
+        ...("marketingActivationKey" in req.body ? { marketingActivationStatus: "active" } : {}),
+      },
+    });
+    res.json(company);
+  });
+
+  router.post("/:companyId/marketing-activation/lock", async (req, res) => {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const company = await activation.lock(companyId);
+    if (!company) {
+      res.status(404).json({ error: "Company not found" });
+      return;
+    }
+    await logActivity(db, {
+      companyId,
+      actorType: "user",
+      actorId: req.actor.userId ?? "board",
+      action: "company.marketing_activation_locked",
+      entityType: "company",
+      entityId: companyId,
     });
     res.json(company);
   });

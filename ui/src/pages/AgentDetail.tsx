@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useParams, useNavigate, Link, useBeforeUnload } from "@/lib/router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { agentsApi, type AgentKey, type ClaudeLoginResult } from "../api/agents";
+import { marketingApi } from "../api/marketing";
 import { heartbeatsApi } from "../api/heartbeats";
+import { approvalsApi } from "../api/approvals";
 import { ApiError } from "../api/client";
 import { ChartCard, RunActivityChart, PriorityChart, IssueStatusChart, SuccessRateChart } from "../components/ActivityCharts";
 import { activityApi } from "../api/activity";
@@ -12,6 +14,7 @@ import { useSidebar } from "../context/SidebarContext";
 import { useCompany } from "../context/CompanyContext";
 import { useDialog } from "../context/DialogContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
+import { useToast } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 import { AgentConfigForm } from "../components/AgentConfigForm";
 import { adapterLabels, roleLabels } from "../components/agent-config-primitives";
@@ -55,6 +58,7 @@ import {
   Settings,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AgentIcon, AgentIconPicker } from "../components/AgentIconPicker";
 import { isUuidLike, type Agent, type HeartbeatRun, type HeartbeatRunEvent, type AgentRuntimeState, type LiveEvent } from "@paperclipai/shared";
 import { agentRouteRef } from "../lib/utils";
@@ -223,6 +227,34 @@ function asNonEmptyString(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function TaskReviewSuccessRate({ agentId }: { agentId: string }) {
+  const { data } = useQuery({
+    queryKey: ["agent-success-rate", agentId],
+    queryFn: () => approvalsApi.agentSuccessRate(agentId),
+    enabled: !!agentId,
+  });
+
+  if (!data || data.total === 0) return null;
+
+  const rateColor =
+    data.rate >= 80 ? "text-green-600 dark:text-green-400" :
+    data.rate >= 60 ? "text-yellow-600 dark:text-yellow-400" :
+    "text-destructive";
+
+  return (
+    <ChartCard title="Task Review Rate" subtitle="Executive board verdicts">
+      <div className="flex flex-col items-center justify-center h-full gap-1 py-4">
+        <span className={`text-3xl font-bold ${rateColor}`}>{data.rate}%</span>
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span>{data.approved} approved</span>
+          <span>{data.rejected} rejected</span>
+        </div>
+        <span className="text-[10px] text-muted-foreground mt-1">{data.total} reviews total</span>
+      </div>
+    </ChartCard>
+  );
 }
 
 export function AgentDetail() {
@@ -779,9 +811,10 @@ function AgentOverview({
         <ChartCard title="Issues by Status" subtitle="Last 14 days">
           <IssueStatusChart issues={assignedIssues} />
         </ChartCard>
-        <ChartCard title="Success Rate" subtitle="Last 14 days">
+        <ChartCard title="Run Success Rate" subtitle="Last 14 days">
           <SuccessRateChart runs={runs} />
         </ChartCard>
+        <TaskReviewSuccessRate agentId={agentId!} />
       </div>
 
       {/* Recent Issues */}
@@ -1154,6 +1187,11 @@ function ConfigurationTab({
   updatePermissions: { mutate: (canCreate: boolean) => void; isPending: boolean };
 }) {
   const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+  const [selectedSkillToAdd, setSelectedSkillToAdd] = useState("");
+  const [skillDraft, setSkillDraft] = useState<
+    Array<{ skillId: string; enabled: boolean; position: number; config?: Record<string, unknown> | null }>
+  >([]);
 
   const { data: adapterModels } = useQuery({
     queryKey:
@@ -1161,6 +1199,11 @@ function ConfigurationTab({
         ? queryKeys.agents.adapterModels(companyId, agent.adapterType)
         : ["agents", "none", "adapter-models", agent.adapterType],
     queryFn: () => agentsApi.adapterModels(companyId!, agent.adapterType),
+    enabled: Boolean(companyId),
+  });
+  const agentSkillsQuery = useQuery({
+    queryKey: queryKeys.marketing.agentSkills(agent.id),
+    queryFn: () => marketingApi.agentSkills(agent.id),
     enabled: Boolean(companyId),
   });
 
@@ -1172,10 +1215,54 @@ function ConfigurationTab({
       queryClient.invalidateQueries({ queryKey: queryKeys.agents.configRevisions(agent.id) });
     },
   });
+  const replaceSkills = useMutation({
+    mutationFn: (assignments: typeof skillDraft) =>
+      marketingApi.replaceAgentSkills(agent.id, { assignments }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.marketing.agentSkills(agent.id) });
+      pushToast({ tone: "success", title: "Agent skills updated" });
+    },
+    onError: (error) => {
+      pushToast({
+        tone: "error",
+        title: "Failed to update agent skills",
+        body: error instanceof Error ? error.message : "Unknown error",
+      });
+    },
+  });
 
   useEffect(() => {
-    onSavingChange(updateAgent.isPending);
-  }, [onSavingChange, updateAgent.isPending]);
+    const assigned = (agentSkillsQuery.data ?? [])
+      .filter((skill) => skill.assignmentId != null)
+      .sort((left, right) => (left.position ?? 0) - (right.position ?? 0))
+      .map((skill, index) => ({
+        skillId: skill.id,
+        enabled: skill.enabled,
+        position: index,
+        config: skill.assignmentConfig ?? null,
+      }));
+    setSkillDraft(assigned);
+  }, [agentSkillsQuery.data]);
+
+  useEffect(() => {
+    onSavingChange(updateAgent.isPending || replaceSkills.isPending);
+  }, [onSavingChange, replaceSkills.isPending, updateAgent.isPending]);
+
+  const assignedSkills = useMemo(() => {
+    const byId = new Map((agentSkillsQuery.data ?? []).map((skill) => [skill.id, skill]));
+    return skillDraft
+      .map((assignment) => {
+        const skill = byId.get(assignment.skillId);
+        if (!skill) return null;
+        return { skill, assignment };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+  }, [agentSkillsQuery.data, skillDraft]);
+
+  const availableSkills = useMemo(() => {
+    const assignedIds = new Set(skillDraft.map((assignment) => assignment.skillId));
+    return (agentSkillsQuery.data ?? []).filter((skill) => !assignedIds.has(skill.id));
+  }, [agentSkillsQuery.data, skillDraft]);
 
   return (
     <div className="space-y-6">
@@ -1209,6 +1296,140 @@ function ConfigurationTab({
               {agent.permissions?.canCreateAgents ? "Enabled" : "Disabled"}
             </Button>
           </div>
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-medium">Assigned Skills</h3>
+            <p className="text-xs text-muted-foreground mt-1">
+              Attach reusable SOPs from the marketing skills library.
+            </p>
+          </div>
+          <Link to="/marketing/skills" className="text-xs text-muted-foreground hover:text-foreground no-underline">
+            Open library
+          </Link>
+        </div>
+        <div className="border border-border rounded-lg p-4 space-y-4">
+          <div className="flex items-center gap-2">
+            <Select value={selectedSkillToAdd} onValueChange={setSelectedSkillToAdd}>
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Select skill to assign" />
+              </SelectTrigger>
+              <SelectContent>
+                {availableSkills.map((skill) => (
+                  <SelectItem key={skill.id} value={skill.id}>
+                    {skill.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!selectedSkillToAdd}
+              onClick={() => {
+                if (!selectedSkillToAdd) return;
+                setSkillDraft((prev) => [
+                  ...prev,
+                  { skillId: selectedSkillToAdd, enabled: true, position: prev.length, config: null },
+                ]);
+                setSelectedSkillToAdd("");
+              }}
+            >
+              Add
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => replaceSkills.mutate(skillDraft)}
+              disabled={replaceSkills.isPending}
+            >
+              {replaceSkills.isPending ? "Saving..." : "Save"}
+            </Button>
+          </div>
+
+          {assignedSkills.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No skills assigned.</p>
+          ) : (
+            <div className="space-y-2">
+              {assignedSkills.map(({ skill, assignment }, index) => (
+                <div key={skill.id} className="rounded-md border border-border p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">{skill.name}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {skill.category.replace(/_/g, " ")} · {assignment.enabled ? "enabled" : "disabled"}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        disabled={index === 0}
+                        onClick={() =>
+                          setSkillDraft((prev) => {
+                            const next = [...prev];
+                            [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                            return next.map((entry, position) => ({ ...entry, position }));
+                          })
+                        }
+                      >
+                        Up
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        disabled={index === assignedSkills.length - 1}
+                        onClick={() =>
+                          setSkillDraft((prev) => {
+                            const next = [...prev];
+                            [next[index], next[index + 1]] = [next[index + 1], next[index]];
+                            return next.map((entry, position) => ({ ...entry, position }));
+                          })
+                        }
+                      >
+                        Down
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        onClick={() =>
+                          setSkillDraft((prev) =>
+                            prev.map((entry) =>
+                              entry.skillId === skill.id ? { ...entry, enabled: !entry.enabled } : entry,
+                            ),
+                          )
+                        }
+                      >
+                        {assignment.enabled ? "Disable" : "Enable"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs"
+                        onClick={() =>
+                          setSkillDraft((prev) =>
+                            prev
+                              .filter((entry) => entry.skillId !== skill.id)
+                              .map((entry, position) => ({ ...entry, position })),
+                          )
+                        }
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </div>
+                  {skill.description ? (
+                    <p className="text-xs text-muted-foreground">{skill.description}</p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -2509,7 +2730,7 @@ function KeysTab({ agentId, companyId }: { agentId: string; companyId?: string }
           Create API Key
         </h3>
         <p className="text-xs text-muted-foreground">
-          API keys allow this agent to authenticate calls to the Paperclip server.
+          API keys allow this agent to authenticate calls to the MarketingOs server.
         </p>
         <div className="flex items-center gap-2">
           <Input

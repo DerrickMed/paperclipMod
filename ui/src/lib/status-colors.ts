@@ -49,6 +49,9 @@ export const statusBadge: Record<string, string> = {
 
   // Goal statuses
   planned: "bg-muted text-muted-foreground",
+  draft: "bg-muted text-muted-foreground",
+  scheduled: "bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300",
+  published: "bg-emerald-200 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200",
   achieved: "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300",
   completed: "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300",
 
@@ -64,7 +67,12 @@ export const statusBadge: Record<string, string> = {
   pending_approval: "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300",
   revision_requested: "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300",
   approved: "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300",
+  changes_requested: "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300",
+  rework_required: "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300",
   rejected: "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300",
+  won: "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300",
+  lost: "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300",
+  inconclusive: "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300",
 
   // Issue statuses — consistent hues with issueStatusIcon above
   backlog: "bg-muted text-muted-foreground",

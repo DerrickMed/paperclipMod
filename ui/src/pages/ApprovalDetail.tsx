@@ -12,8 +12,9 @@ import { typeLabel, typeIcon, defaultTypeIcon, ApprovalPayloadRenderer } from ".
 import { PageSkeleton } from "../components/PageSkeleton";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { CheckCircle2, ChevronRight, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Clock, Shield, Sparkles, XCircle } from "lucide-react";
 import type { ApprovalComment } from "@paperclipai/shared";
+import type { ApprovalReviewWithAgent } from "../api/approvals";
 import { MarkdownBody } from "../components/MarkdownBody";
 
 export function ApprovalDetail() {
@@ -44,6 +45,12 @@ export function ApprovalDetail() {
     queryKey: queryKeys.approvals.issues(approvalId!),
     queryFn: () => approvalsApi.listIssues(approvalId!),
     enabled: !!approvalId,
+  });
+
+  const { data: reviews } = useQuery({
+    queryKey: [...queryKeys.approvals.detail(approvalId!), "reviews"],
+    queryFn: () => approvalsApi.listReviews(approvalId!),
+    enabled: !!approvalId && approval?.type === "task_review",
   });
 
   const { data: agents } = useQuery({
@@ -259,8 +266,61 @@ export function ApprovalDetail() {
             </p>
           </div>
         )}
+        {approval.type === "task_review" && reviews && reviews.length > 0 && (
+          <div className="pt-2 border-t border-border/60">
+            <div className="flex items-center gap-2 mb-2">
+              <Shield className="h-3.5 w-3.5 text-muted-foreground" />
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                Executive Review Board
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              {reviews.map((review: ApprovalReviewWithAgent) => (
+                <div
+                  key={review.id}
+                  className="flex items-center justify-between rounded border border-border/70 px-3 py-2"
+                >
+                  <div className="flex items-center gap-2">
+                    {review.decision === "approved" ? (
+                      <CheckCircle2 className="h-4 w-4 text-green-500" />
+                    ) : review.decision === "changes_requested" ? (
+                      <AlertTriangle className="h-4 w-4 text-amber-500" />
+                    ) : review.decision === "rework_required" || review.decision === "rejected" ? (
+                      <XCircle className="h-4 w-4 text-destructive" />
+                    ) : (
+                      <Clock className="h-4 w-4 text-muted-foreground" />
+                    )}
+                    <span className="text-sm font-medium">
+                      {review.reviewerName ?? review.reviewerAgentId.slice(0, 8)}
+                    </span>
+                    <span className="text-xs text-muted-foreground uppercase">
+                      {review.reviewerRole}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <StatusBadge status={review.decision} />
+                    {review.decidedAt && (
+                      <span className="text-[10px] text-muted-foreground">
+                        {new Date(review.decidedAt).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {reviews.some((r: ApprovalReviewWithAgent) => r.note) && (
+                <div className="mt-2 space-y-1">
+                  {reviews.filter((r: ApprovalReviewWithAgent) => r.note).map((r: ApprovalReviewWithAgent) => (
+                    <div key={`note-${r.id}`} className="text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1.5">
+                      <span className="font-medium">{r.reviewerName ?? r.reviewerRole}:</span> {r.note}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
-          {isActionable && (
+          {isActionable && approval.type !== "task_review" && (
             <>
               <Button
                 size="sm"
@@ -280,7 +340,10 @@ export function ApprovalDetail() {
               </Button>
             </>
           )}
-          {approval.status === "pending" && (
+          {isActionable && approval.type === "task_review" && (
+            <span className="text-xs text-muted-foreground italic">Awaiting executive agent review (CEO, CFO, CCO, CMO)</span>
+          )}
+          {approval.status === "pending" && approval.type !== "task_review" && (
             <Button
               size="sm"
               variant="outline"

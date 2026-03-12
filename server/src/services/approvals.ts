@@ -1,8 +1,10 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { approvalComments, approvals } from "@paperclipai/db";
+import { EXECUTIVE_ROLES } from "@paperclipai/shared";
 import { notFound, unprocessable } from "../errors.js";
 import { agentService } from "./agents.js";
+import { executiveReviewService } from "./executive-review.js";
 import { notifyHireApproved } from "./hire-hook.js";
 
 export function approvalService(db: Db) {
@@ -100,6 +102,13 @@ export function approvalService(db: Db) {
             sourceId: id,
             approvedAt: now,
           }).catch(() => {});
+
+          const activatedAgent = await agentsSvc.getById(hireApprovedAgentId);
+          const activatedRole = (activatedAgent?.role ?? "").toLowerCase();
+          if ((EXECUTIVE_ROLES as readonly string[]).includes(activatedRole)) {
+            const execReview = executiveReviewService(db);
+            void execReview.onExecutiveActivated(hireApprovedAgentId, updated.companyId).catch(() => {});
+          }
         }
       }
 

@@ -144,6 +144,7 @@ export function printStartupBanner(opts: StartupBannerOptions): void {
 
   const lines = [
     "",
+    color("MarketingOs", "bold"),
     ...art,
     color("  ───────────────────────────────────────────────────────", "blue"),
     row("Mode", `${dbMode}  |  ${uiMode}`),

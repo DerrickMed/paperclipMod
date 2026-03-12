@@ -38,6 +38,7 @@ export const AGENT_ROLES = [
   "cto",
   "cmo",
   "cfo",
+  "cco",
   "engineer",
   "designer",
   "pm",
@@ -48,11 +49,17 @@ export const AGENT_ROLES = [
 ] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
 
+export const EXECUTIVE_ROLES = ["ceo", "cfo", "cco", "cmo"] as const;
+export type ExecutiveRole = (typeof EXECUTIVE_ROLES)[number];
+
+export const REVIEW_BOARD_ROLES: readonly AgentRole[] = EXECUTIVE_ROLES;
+
 export const AGENT_ROLE_LABELS: Record<AgentRole, string> = {
   ceo: "CEO",
   cto: "CTO",
   cmo: "CMO",
   cfo: "CFO",
+  cco: "CCO",
   engineer: "Engineer",
   designer: "Designer",
   pm: "PM",
@@ -136,6 +143,204 @@ export const PROJECT_STATUSES = [
 ] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
+export const MARKETING_CHANNEL_TYPES = [
+  "blog",
+  "x",
+  "linkedin",
+  "newsletter",
+  "reddit",
+  "seo",
+  "analytics",
+  "google_ads",
+  "meta_ads",
+  "instagram",
+  "tiktok",
+  "pinterest",
+  "youtube",
+  "email",
+  "linkedin_ads",
+  "tiktok_ads",
+  "pinterest_ads",
+] as const;
+export type MarketingChannelType = (typeof MARKETING_CHANNEL_TYPES)[number];
+
+export const MARKETING_CAMPAIGN_STATUSES = [
+  "draft",
+  "planned",
+  "active",
+  "paused",
+  "completed",
+  "cancelled",
+] as const;
+export type MarketingCampaignStatus = (typeof MARKETING_CAMPAIGN_STATUSES)[number];
+
+export const MARKETING_CONTENT_TYPES = [
+  "blog_post",
+  "social_post",
+  "newsletter",
+  "landing_page",
+  "seo_refresh",
+  "ad_creative",
+  "email_campaign",
+  "video_ad",
+  "display_ad",
+  "carousel_ad",
+  "reel",
+  "pin",
+] as const;
+export type MarketingContentType = (typeof MARKETING_CONTENT_TYPES)[number];
+
+export const MARKETING_CONTENT_STATUSES = [
+  "draft",
+  "planned",
+  "in_review",
+  "approved",
+  "scheduled",
+  "published",
+  "failed",
+  "archived",
+] as const;
+export type MarketingContentStatus = (typeof MARKETING_CONTENT_STATUSES)[number];
+
+export const MARKETING_EXPERIMENT_STATUSES = [
+  "draft",
+  "planned",
+  "running",
+  "paused",
+  "won",
+  "lost",
+  "inconclusive",
+  "completed",
+  "cancelled",
+] as const;
+export type MarketingExperimentStatus = (typeof MARKETING_EXPERIMENT_STATUSES)[number];
+
+export const MARKETING_METRIC_TYPES = [
+  "impressions",
+  "clicks",
+  "sessions",
+  "signups",
+  "mqls",
+  "sqls",
+  "conversions",
+  "revenue",
+  "ctr",
+  "cvr",
+  "cac",
+  "roas",
+  "cpc",
+  "cpm",
+  "cpv",
+  "ad_spend",
+  "reach",
+  "frequency",
+  "engagement_rate",
+  "bounce_rate",
+  "avg_position",
+  "open_rate",
+  "click_to_open_rate",
+  "unsubscribes",
+  "deliverability",
+  "followers",
+  "shares",
+  "saves",
+  "video_views",
+  "watch_time",
+] as const;
+export type MarketingMetricType = (typeof MARKETING_METRIC_TYPES)[number];
+
+export const MARKETING_INSIGHT_TYPES = [
+  "trend",
+  "competitor",
+  "audience",
+  "content_performance",
+  "seo_opportunity",
+  "experiment_result",
+  "ad_performance",
+  "email_performance",
+  "channel_attribution",
+  "keyword_opportunity",
+  "budget_optimization",
+] as const;
+export type MarketingInsightType = (typeof MARKETING_INSIGHT_TYPES)[number];
+
+export const MARKETING_MEMORY_SOURCE_TYPES = [
+  "campaign_history",
+  "content_asset",
+  "audience_insight",
+  "experiment_result",
+  "research_note",
+  "ad_performance_snapshot",
+  "email_campaign_result",
+  "seo_ranking_snapshot",
+  "social_engagement_data",
+  "attribution_report",
+] as const;
+export type MarketingMemorySourceType = (typeof MARKETING_MEMORY_SOURCE_TYPES)[number];
+
+export const MARKETING_WORK_TYPES = [
+  "campaign_planning",
+  "trend_research",
+  "competitor_research",
+  "content_brief",
+  "content_generation",
+  "seo_optimization",
+  "distribution",
+  "analytics_review",
+  "experiment_design",
+  "experiment_analysis",
+  "memory_ingest",
+  "ad_campaign_management",
+  "ad_creative_production",
+  "bid_optimization",
+  "audience_targeting",
+  "email_campaign",
+  "email_automation",
+  "keyword_research",
+  "rank_tracking",
+  "social_listening",
+  "influencer_outreach",
+  "conversion_optimization",
+  "attribution_analysis",
+  "budget_pacing",
+] as const;
+export type MarketingWorkType = (typeof MARKETING_WORK_TYPES)[number];
+
+export const MARKETING_AGENT_TEMPLATE_TYPES = [
+  "cmo_agent",
+  "research_agent",
+  "content_strategist_agent",
+  "content_writer_agent",
+  "creative_agent",
+  "seo_agent",
+  "distribution_agent",
+  "analytics_agent",
+  "growth_experiment_agent",
+  "paid_media_agent",
+  "email_marketing_agent",
+] as const;
+export type MarketingAgentTemplateType = (typeof MARKETING_AGENT_TEMPLATE_TYPES)[number];
+
+export const MARKETING_POD_TEMPLATE_TYPES = ["starter_marketing_pod", "full_marketing_pod"] as const;
+export type MarketingPodTemplateType = (typeof MARKETING_POD_TEMPLATE_TYPES)[number];
+
+export const AGENT_SKILL_CATEGORIES = [
+  "campaign_strategy",
+  "content_creation",
+  "data_analysis",
+  "distribution",
+  "research",
+  "seo",
+  "custom",
+  "paid_media",
+  "email_marketing",
+  "social_media",
+] as const;
+export type AgentSkillCategory = (typeof AGENT_SKILL_CATEGORIES)[number];
+
+export const AGENT_SKILL_SOURCES = ["built_in", "custom", "imported"] as const;
+export type AgentSkillSource = (typeof AGENT_SKILL_SOURCES)[number];
+
 export const PROJECT_COLORS = [
   "#6366f1", // indigo
   "#8b5cf6", // violet
@@ -149,8 +354,17 @@ export const PROJECT_COLORS = [
   "#3b82f6", // blue
 ] as const;
 
-export const APPROVAL_TYPES = ["hire_agent", "approve_ceo_strategy"] as const;
+export const APPROVAL_TYPES = ["hire_agent", "approve_ceo_strategy", "task_review"] as const;
 export type ApprovalType = (typeof APPROVAL_TYPES)[number];
+
+export const REVIEW_DECISIONS = [
+  "pending",
+  "approved",
+  "changes_requested",
+  "rework_required",
+  "rejected",
+] as const;
+export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
 
 export const APPROVAL_STATUSES = [
   "pending",

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { APPROVAL_TYPES } from "../constants.js";
+import { APPROVAL_TYPES, REVIEW_DECISIONS } from "../constants.js";
 
 export const createApprovalSchema = z.object({
   type: z.enum(APPROVAL_TYPES),
@@ -35,3 +35,12 @@ export const addApprovalCommentSchema = z.object({
 });
 
 export type AddApprovalComment = z.infer<typeof addApprovalCommentSchema>;
+
+const reviewDecisions = REVIEW_DECISIONS.filter((d) => d !== "pending") as unknown as readonly [string, ...string[]];
+
+export const submitApprovalReviewSchema = z.object({
+  decision: z.enum(reviewDecisions),
+  note: z.string().max(2000).optional().nullable(),
+});
+
+export type SubmitApprovalReview = z.infer<typeof submitApprovalReviewSchema>;

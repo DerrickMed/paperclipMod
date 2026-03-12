@@ -1,4 +1,4 @@
-import type { ApprovalStatus, ApprovalType } from "../constants.js";
+import type { ApprovalStatus, ApprovalType, ReviewDecision } from "../constants.js";
 
 export interface Approval {
   id: string;
@@ -10,6 +10,17 @@ export interface Approval {
   payload: Record<string, unknown>;
   decisionNote: string | null;
   decidedByUserId: string | null;
+  decidedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ApprovalReview {
+  id: string;
+  approvalId: string;
+  reviewerAgentId: string;
+  decision: ReviewDecision;
+  note: string | null;
   decidedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;

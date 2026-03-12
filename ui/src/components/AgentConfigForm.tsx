@@ -480,9 +480,17 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
               value={adapterType}
               onChange={(t) => {
                 if (isCreate) {
-                  // Reset all adapter-specific fields to defaults when switching adapter type
+                  const prev = val!;
                   const { adapterType: _at, ...defaults } = defaultCreateValues;
                   const nextValues: CreateConfigValues = { ...defaults, adapterType: t };
+                  // Preserve cross-adapter fields
+                  nextValues.cwd = prev.cwd;
+                  nextValues.instructionsFilePath = prev.instructionsFilePath;
+                  nextValues.promptTemplate = prev.promptTemplate;
+                  nextValues.maxTurnsPerRun = prev.maxTurnsPerRun;
+                  nextValues.heartbeatEnabled = prev.heartbeatEnabled;
+                  nextValues.intervalSec = prev.intervalSec;
+                  nextValues.envBindings = prev.envBindings;
                   if (t === "codex_local") {
                     nextValues.model = DEFAULT_CODEX_LOCAL_MODEL;
                     nextValues.dangerouslyBypassSandbox =
@@ -494,12 +502,15 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
                   }
                   set!(nextValues);
                 } else {
-                  // Clear all adapter config and explicitly blank out model + effort/mode keys
-                  // so the old adapter's values don't bleed through via eff()
+                  // Preserve cwd / instructionsFilePath across adapter switches
+                  const prevCwd = overlay.adapterConfig.cwd ?? config.cwd;
+                  const prevInstructions = overlay.adapterConfig.instructionsFilePath ?? config.instructionsFilePath;
                   setOverlay((prev) => ({
                     ...prev,
                     adapterType: t,
                     adapterConfig: {
+                      cwd: prevCwd,
+                      instructionsFilePath: prevInstructions,
                       model:
                         t === "codex_local"
                           ? DEFAULT_CODEX_LOCAL_MODEL

@@ -15,7 +15,11 @@ export const updateCompanySchema = createCompanySchema
     status: z.enum(COMPANY_STATUSES).optional(),
     spentMonthlyCents: z.number().int().nonnegative().optional(),
     requireBoardApprovalForNewAgents: z.boolean().optional(),
+    requireBoardApprovalForClosingIssues: z.boolean().optional(),
+    requireExecutiveReviewForTasks: z.boolean().optional(),
+    agentSuccessRateThreshold: z.number().int().min(0).max(100).optional(),
     brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+    marketingActivationKey: z.string().trim().optional(),
   });
 
 export type UpdateCompany = z.infer<typeof updateCompanySchema>;

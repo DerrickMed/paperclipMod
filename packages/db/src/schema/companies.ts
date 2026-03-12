@@ -14,7 +14,20 @@ export const companies = pgTable(
     requireBoardApprovalForNewAgents: boolean("require_board_approval_for_new_agents")
       .notNull()
       .default(true),
+    requireBoardApprovalForClosingIssues: boolean("require_board_approval_for_closing_issues")
+      .notNull()
+      .default(false),
+    requireExecutiveReviewForTasks: boolean("require_executive_review_for_tasks")
+      .notNull()
+      .default(true),
+    agentSuccessRateThreshold: integer("agent_success_rate_threshold")
+      .notNull()
+      .default(70),
     brandColor: text("brand_color"),
+    marketingActivationStatus: text("marketing_activation_status").notNull().default("locked"),
+    marketingActivationToken: text("marketing_activation_token"),
+    marketingActivationKeyHash: text("marketing_activation_key_hash"),
+    marketingActivatedAt: timestamp("marketing_activated_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

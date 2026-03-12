@@ -14,6 +14,10 @@ import { projects } from "./projects.js";
 import { goals } from "./goals.js";
 import { companies } from "./companies.js";
 import { heartbeatRuns } from "./heartbeat_runs.js";
+import { marketingCampaigns } from "./marketing_campaigns.js";
+import { marketingChannels } from "./marketing_channels.js";
+import { marketingAudienceSegments } from "./marketing_audience_segments.js";
+import { marketingExperiments } from "./marketing_experiments.js";
 
 export const issues = pgTable(
   "issues",
@@ -39,6 +43,20 @@ export const issues = pgTable(
     identifier: text("identifier"),
     requestDepth: integer("request_depth").notNull().default(0),
     billingCode: text("billing_code"),
+    marketingCampaignId: uuid("marketing_campaign_id").references(() => marketingCampaigns.id, {
+      onDelete: "set null",
+    }),
+    marketingChannelId: uuid("marketing_channel_id").references(() => marketingChannels.id, {
+      onDelete: "set null",
+    }),
+    marketingAudienceSegmentId: uuid("marketing_audience_segment_id").references(
+      () => marketingAudienceSegments.id,
+      { onDelete: "set null" },
+    ),
+    marketingExperimentId: uuid("marketing_experiment_id").references(() => marketingExperiments.id, {
+      onDelete: "set null",
+    }),
+    marketingWorkType: text("marketing_work_type"),
     assigneeAdapterOverrides: jsonb("assignee_adapter_overrides").$type<Record<string, unknown>>(),
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -61,6 +79,14 @@ export const issues = pgTable(
     ),
     parentIdx: index("issues_company_parent_idx").on(table.companyId, table.parentId),
     projectIdx: index("issues_company_project_idx").on(table.companyId, table.projectId),
+    marketingCampaignIdx: index("issues_company_marketing_campaign_idx").on(
+      table.companyId,
+      table.marketingCampaignId,
+    ),
+    marketingWorkTypeIdx: index("issues_company_marketing_work_type_idx").on(
+      table.companyId,
+      table.marketingWorkType,
+    ),
     identifierIdx: uniqueIndex("issues_identifier_idx").on(table.identifier),
   }),
 );

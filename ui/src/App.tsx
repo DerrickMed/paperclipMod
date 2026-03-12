@@ -25,6 +25,15 @@ import { CompanySettings } from "./pages/CompanySettings";
 import { DesignGuide } from "./pages/DesignGuide";
 import { OrgChart } from "./pages/OrgChart";
 import { NewAgent } from "./pages/NewAgent";
+import { MarketingActivation } from "./pages/MarketingActivation";
+import { MarketingCampaigns } from "./pages/marketing/Campaigns";
+import { CampaignDetail } from "./pages/marketing/CampaignDetail";
+import { ContentCalendar } from "./pages/marketing/ContentCalendar";
+import { MarketingExperiments } from "./pages/marketing/Experiments";
+import { MarketingMetrics } from "./pages/marketing/Metrics";
+import { MarketingOrg } from "./pages/marketing/MarketingOrg";
+import { MarketingSkills } from "./pages/marketing/MarketingSkills";
+import { MarketingApis } from "./pages/marketing/MarketingApis";
 import { AuthPage } from "./pages/Auth";
 import { BoardClaimPage } from "./pages/BoardClaim";
 import { InviteLandingPage } from "./pages/InviteLanding";
@@ -38,7 +47,7 @@ function BootstrapPendingPage() {
       <div className="rounded-lg border border-border bg-card p-6">
         <h1 className="text-xl font-semibold">Instance setup required</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          No instance admin exists yet. Run this command in your Paperclip environment to generate
+          No instance admin exists yet. Run this command in your MarketingOs environment to generate
           the first admin invite URL:
         </p>
         <pre className="mt-4 overflow-x-auto rounded-md border border-border bg-muted/30 p-3 text-xs">
@@ -96,6 +105,7 @@ function boardRoutes() {
       <Route path="dashboard" element={<Dashboard />} />
       <Route path="companies" element={<Companies />} />
       <Route path="company/settings" element={<CompanySettings />} />
+      <Route path="company/settings/marketing-activation" element={<MarketingActivation />} />
       <Route path="org" element={<OrgChart />} />
       <Route path="agents" element={<Navigate to="/agents/all" replace />} />
       <Route path="agents/all" element={<Agents />} />
@@ -126,6 +136,15 @@ function boardRoutes() {
       <Route path="approvals/:approvalId" element={<ApprovalDetail />} />
       <Route path="costs" element={<Costs />} />
       <Route path="activity" element={<Activity />} />
+      <Route path="marketing" element={<Navigate to="/marketing/campaigns" replace />} />
+      <Route path="marketing/org" element={<MarketingOrg />} />
+      <Route path="marketing/skills" element={<MarketingSkills />} />
+      <Route path="marketing/apis" element={<MarketingApis />} />
+      <Route path="marketing/campaigns" element={<MarketingCampaigns />} />
+      <Route path="marketing/campaigns/:campaignId" element={<CampaignDetail />} />
+      <Route path="marketing/calendar" element={<ContentCalendar />} />
+      <Route path="marketing/experiments" element={<MarketingExperiments />} />
+      <Route path="marketing/metrics" element={<MarketingMetrics />} />
       <Route path="inbox" element={<Navigate to="/inbox/new" replace />} />
       <Route path="inbox/new" element={<Inbox />} />
       <Route path="inbox/all" element={<Inbox />} />
@@ -212,6 +231,8 @@ export function App() {
 
         <Route element={<CloudAccessGate />}>
           <Route index element={<CompanyRootRedirect />} />
+          <Route path="company/settings" element={<UnprefixedBoardRedirect />} />
+          <Route path="company/settings/marketing-activation" element={<UnprefixedBoardRedirect />} />
           <Route path="companies" element={<UnprefixedBoardRedirect />} />
           <Route path="issues" element={<UnprefixedBoardRedirect />} />
           <Route path="issues/:issueId" element={<UnprefixedBoardRedirect />} />
@@ -225,6 +246,7 @@ export function App() {
           <Route path="projects/:projectId/overview" element={<UnprefixedBoardRedirect />} />
           <Route path="projects/:projectId/issues" element={<UnprefixedBoardRedirect />} />
           <Route path="projects/:projectId/issues/:filter" element={<UnprefixedBoardRedirect />} />
+          <Route path="marketing/*" element={<UnprefixedBoardRedirect />} />
           <Route path=":companyPrefix" element={<Layout />}>
             {boardRoutes()}
           </Route>

@@ -1,6 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { TextDecoder } from "node:util";
 
 export interface RunProcessResult {
   exitCode: number | null;
@@ -62,6 +64,42 @@ export function parseJson(value: string): Record<string, unknown> | null {
 export function appendWithCap(prev: string, chunk: string, cap = MAX_CAPTURE_BYTES) {
   const combined = prev + chunk;
   return combined.length > cap ? combined.slice(combined.length - cap) : combined;
+}
+
+function countReplacementChars(value: string) {
+  return (value.match(/\uFFFD/g) ?? []).length;
+}
+
+function countLikelyMojibakeMarkers(value: string) {
+  return (
+    (value.match(/(?:Ã.|â.|Ð.|Ñ.)/g) ?? []).length +
+    (value.match(/[\u0080-\u009f]/g) ?? []).length
+  );
+}
+
+function repairLatin1Mojibake(value: string) {
+  try {
+    return Buffer.from(value, "latin1").toString("utf8");
+  } catch {
+    return value;
+  }
+}
+
+function selectBestDecodedText(primary: string, fallback: string) {
+  const primaryScore = countReplacementChars(primary) * 10 + countLikelyMojibakeMarkers(primary);
+  const fallbackScore = countReplacementChars(fallback) * 10 + countLikelyMojibakeMarkers(fallback);
+  return fallbackScore < primaryScore ? fallback : primary;
+}
+
+function decodeProcessChunk(chunk: Buffer, utf8Decoder: StringDecoder, windows1252Decoder: TextDecoder) {
+  const utf8Text = utf8Decoder.write(chunk);
+  const windows1252Text = windows1252Decoder.decode(chunk);
+  const repairedUtf8Text = repairLatin1Mojibake(utf8Text);
+  const repairedWindows1252Text = repairLatin1Mojibake(windows1252Text);
+
+  const bestUtf8 = selectBestDecodedText(utf8Text, repairedUtf8Text);
+  const bestWindows1252 = selectBestDecodedText(windows1252Text, repairedWindows1252Text);
+  return selectBestDecodedText(bestUtf8, bestWindows1252);
 }
 
 export function resolvePathValue(obj: Record<string, unknown>, dottedPath: string) {
@@ -169,15 +207,19 @@ export async function ensureAbsoluteDirectory(
 }
 
 export async function ensureCommandResolvable(command: string, cwd: string, env: NodeJS.ProcessEnv) {
+  await resolveCommandPath(command, cwd, env);
+}
+
+async function resolveCommandPath(command: string, cwd: string, env: NodeJS.ProcessEnv) {
   const hasPathSeparator = command.includes("/") || command.includes("\\");
   if (hasPathSeparator) {
     const absolute = path.isAbsolute(command) ? command : path.resolve(cwd, command);
     try {
       await fs.access(absolute, fsConstants.X_OK);
+      return absolute;
     } catch {
       throw new Error(`Command is not executable: "${command}" (resolved: "${absolute}")`);
     }
-    return;
   }
 
   const pathValue = env.PATH ?? env.Path ?? "";
@@ -192,7 +234,7 @@ export async function ensureCommandResolvable(command: string, cwd: string, env:
       const candidate = path.join(dir, process.platform === "win32" ? `${command}${ext}` : command);
       try {
         await fs.access(candidate, fsConstants.X_OK);
-        return;
+        return candidate;
       } catch {
         // continue scanning PATH
       }
@@ -217,13 +259,16 @@ export async function runChildProcess(
   },
 ): Promise<RunProcessResult> {
   const onLogError = opts.onLogError ?? ((err, id, msg) => console.warn({ err, runId: id }, msg));
+  const mergedEnv = ensurePathInEnv({ ...process.env, ...opts.env });
+  const resolvedCommand = await resolveCommandPath(command, opts.cwd, mergedEnv);
+  const requiresShell =
+    process.platform === "win32" && /\.(cmd|bat)$/i.test(path.extname(resolvedCommand));
 
   return new Promise<RunProcessResult>((resolve, reject) => {
-    const mergedEnv = ensurePathInEnv({ ...process.env, ...opts.env });
-    const child = spawn(command, args, {
+    const child = spawn(requiresShell ? resolvedCommand : command, args, {
       cwd: opts.cwd,
       env: mergedEnv,
-      shell: false,
+      shell: requiresShell,
       stdio: [opts.stdin != null ? "pipe" : "ignore", "pipe", "pipe"],
     }) as ChildProcessWithEvents;
 
@@ -252,16 +297,23 @@ export async function runChildProcess(
           }, opts.timeoutSec * 1000)
         : null;
 
-    child.stdout?.on("data", (chunk: unknown) => {
-      const text = String(chunk);
+    const stdoutDecoder = new StringDecoder("utf-8");
+    const stderrDecoder = new StringDecoder("utf-8");
+    const stdoutWindows1252Decoder = new TextDecoder("windows-1252");
+    const stderrWindows1252Decoder = new TextDecoder("windows-1252");
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      const text = decodeProcessChunk(chunk, stdoutDecoder, stdoutWindows1252Decoder);
+      if (!text) return;
       stdout = appendWithCap(stdout, text);
       logChain = logChain
         .then(() => opts.onLog("stdout", text))
         .catch((err) => onLogError(err, runId, "failed to append stdout log chunk"));
     });
 
-    child.stderr?.on("data", (chunk: unknown) => {
-      const text = String(chunk);
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const text = decodeProcessChunk(chunk, stderrDecoder, stderrWindows1252Decoder);
+      if (!text) return;
       stderr = appendWithCap(stderr, text);
       logChain = logChain
         .then(() => opts.onLog("stderr", text))
@@ -283,6 +335,10 @@ export async function runChildProcess(
     child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
       if (timeout) clearTimeout(timeout);
       runningProcesses.delete(runId);
+      const stdoutTail = stdoutDecoder.end();
+      const stderrTail = stderrDecoder.end();
+      if (stdoutTail) stdout = appendWithCap(stdout, stdoutTail);
+      if (stderrTail) stderr = appendWithCap(stderr, stderrTail);
       void logChain.finally(() => {
         resolve({
           exitCode: code,

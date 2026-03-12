@@ -24,7 +24,7 @@ import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { logger } from "./middleware/logger.js";
 import { setupLiveEventsWebSocketServer } from "./realtime/live-events-ws.js";
-import { heartbeatService } from "./services/index.js";
+import { executiveReviewService, heartbeatService, marketingHeartbeatLoopService } from "./services/index.js";
 import { createStorageServiceFromConfig } from "./storage/index.js";
 import { printStartupBanner } from "./startup-banner.js";
 import { getBoardClaimWarningUrl, initializeBoardClaimChallenge } from "./board-claim.js";
@@ -52,6 +52,7 @@ type EmbeddedPostgresCtor = new (opts: {
   password: string;
   port: number;
   persistent: boolean;
+  initdbFlags?: string[];
   onLog?: (message: unknown) => void;
   onError?: (message: unknown) => void;
 }) => EmbeddedPostgresInstance;
@@ -323,6 +324,7 @@ if (config.databaseUrl) {
       password: "paperclip",
       port,
       persistent: true,
+      initdbFlags: ["--encoding=UTF8", "--locale=C"],
       onLog: appendEmbeddedPostgresLog,
       onError: appendEmbeddedPostgresLog,
     });
@@ -486,10 +488,16 @@ setupLiveEventsWebSocketServer(server, db as any, {
 
 if (config.heartbeatSchedulerEnabled) {
   const heartbeat = heartbeatService(db as any);
+  const executiveReview = executiveReviewService(db as any);
+  const marketingLoops = marketingHeartbeatLoopService(db as any);
 
   // Reap orphaned runs at startup (no threshold -- runningProcesses is empty)
   void heartbeat.reapOrphanedRuns().catch((err) => {
     logger.error({ err }, "startup reap of orphaned heartbeat runs failed");
+  });
+
+  void executiveReview.wakePendingTaskReviews().catch((err) => {
+    logger.error({ err }, "startup reconciliation of pending executive reviews failed");
   });
 
   setInterval(() => {
@@ -509,6 +517,23 @@ if (config.heartbeatSchedulerEnabled) {
       .reapOrphanedRuns({ staleThresholdMs: 5 * 60 * 1000 })
       .catch((err) => {
         logger.error({ err }, "periodic reap of orphaned heartbeat runs failed");
+      });
+
+    void executiveReview
+      .wakePendingTaskReviews()
+      .catch((err) => {
+        logger.error({ err }, "periodic reconciliation of pending executive reviews failed");
+      });
+
+    void marketingLoops
+      .runDueMarketingAutomation(heartbeat, new Date())
+      .then((result) => {
+        if (result.createdIssues > 0) {
+          logger.info({ ...result }, "marketing heartbeat loop created issues");
+        }
+      })
+      .catch((err) => {
+        logger.error({ err }, "marketing heartbeat loop failed");
       });
   }, config.heartbeatSchedulerIntervalMs);
 }

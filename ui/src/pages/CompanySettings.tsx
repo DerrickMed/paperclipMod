@@ -34,7 +34,6 @@ export function CompanySettings() {
   const [companyName, setCompanyName] = useState("");
   const [description, setDescription] = useState("");
   const [brandColor, setBrandColor] = useState("");
-
   // Sync local state from selected company
   useEffect(() => {
     if (!selectedCompany) return;
@@ -66,10 +65,12 @@ export function CompanySettings() {
   });
 
   const settingsMutation = useMutation({
-    mutationFn: (requireApproval: boolean) =>
-      companiesApi.update(selectedCompanyId!, {
-        requireBoardApprovalForNewAgents: requireApproval
-      }),
+    mutationFn: (data: {
+      requireBoardApprovalForNewAgents?: boolean;
+      requireBoardApprovalForClosingIssues?: boolean;
+      requireExecutiveReviewForTasks?: boolean;
+      agentSuccessRateThreshold?: number;
+    }) => companiesApi.update(selectedCompanyId!, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.companies.all });
     }
@@ -302,8 +303,51 @@ export function CompanySettings() {
             label="Require board approval for new hires"
             hint="New agent hires stay pending until approved by board."
             checked={!!selectedCompany.requireBoardApprovalForNewAgents}
-            onChange={(v) => settingsMutation.mutate(v)}
+            onChange={(v) => settingsMutation.mutate({ requireBoardApprovalForNewAgents: v })}
           />
+        </div>
+      </div>
+
+      {/* Issue Verification */}
+      <div className="space-y-4">
+        <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+          Issue Verification
+        </div>
+        <div className="rounded-md border border-border px-4 py-3">
+          <ToggleField
+            label="Require board approval to close issues"
+            hint="Agents can only move issues to In Review. Only board members can mark issues as Done — prevents agents from falsely closing tasks."
+            checked={!!selectedCompany.requireBoardApprovalForClosingIssues}
+            onChange={(v) => settingsMutation.mutate({ requireBoardApprovalForClosingIssues: v })}
+          />
+          <ToggleField
+            label="Executive review board for task completion"
+            hint="Every completed task by non-executive agents must be unanimously approved by all executive agents (CEO, CFO, CCO, CMO). Rejected work lowers agent success rate — underperformers are auto-replaced."
+            checked={!!selectedCompany.requireExecutiveReviewForTasks}
+            onChange={(v) => settingsMutation.mutate({ requireExecutiveReviewForTasks: v })}
+          />
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <label className="text-sm font-medium">Agent success rate threshold</label>
+              </div>
+              <span className="text-sm font-mono text-muted-foreground">
+                {selectedCompany.agentSuccessRateThreshold ?? 70}%
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Agents with task review approval rate below this threshold are auto-terminated and replaced with improved prompts.
+            </p>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={selectedCompany.agentSuccessRateThreshold ?? 70}
+              onChange={(e) => settingsMutation.mutate({ agentSuccessRateThreshold: Number(e.target.value) })}
+              className="w-full accent-primary"
+            />
+          </div>
         </div>
       </div>
 
@@ -446,35 +490,35 @@ function buildAgentSnippet(input: AgentSnippetInput) {
 
   const connectivityBlock =
     candidateUrls.length === 0
-      ? `No candidate URLs are available. Ask your user to configure a reachable hostname in Paperclip, then retry.
+      ? `No candidate URLs are available. Ask your user to configure a reachable hostname in MarketingOs, then retry.
 Suggested steps:
-- choose a hostname that resolves to the Paperclip host from your runtime
+- choose a hostname that resolves to the MarketingOs host from your runtime
 - run: pnpm paperclipai allowed-hostname <host>
-- restart Paperclip
+- restart MarketingOs
 - verify with: curl -fsS http://<host>:3100/api/health
 - regenerate this invite snippet`
-      : `If none are reachable, ask your user to add a reachable hostname in Paperclip, restart, and retry.
+      : `If none are reachable, ask your user to add a reachable hostname in MarketingOs, restart, and retry.
 Suggested command:
 - pnpm paperclipai allowed-hostname <host>
 Then verify with: curl -fsS <base-url>/api/health`;
 
   const resolutionLine = resolutionTestUrl
-    ? `\nYou MUST test Paperclip-to-gateway reachability, call: ${resolutionTestUrl}?url=<urlencoded-gateway-url> (using the hostname that worked above). Do not assume your 172.x is necessarily reachable from Paperclip. Test it. `
+    ? `\nYou MUST test MarketingOs-to-gateway reachability, call: ${resolutionTestUrl}?url=<urlencoded-gateway-url> (using the hostname that worked above). Do not assume your 172.x is necessarily reachable from MarketingOs. Test it. `
     : "";
 
-  return `You're invited to join a Paperclip organization.
+  return `You're invited to join a MarketingOs organization.
 
 The URLs you should try are:
 ${candidateList}
 
 Connectivity guidance:
-If you are running on a different machine than Paperclip, Paperclip must be reachable at one of the hostnames used above.
+If you are running on a different machine than MarketingOs, MarketingOs must be reachable at one of the hostnames used above.
 Verify the hostname works from your runtime with: GET <base-url>/api/health
 
 ${connectivityBlock}
 
 For your "agentName", just use your own agent name (OpenClaw or whatever your name is) and send it directly.
-You also need to send a gateway URL that Paperclip can access. Check your config and include that URL.${resolutionLine}
+You also need to send a gateway URL that MarketingOs can access. Check your config and include that URL.${resolutionLine}
 
 ---
 
@@ -484,14 +528,14 @@ When you submit the join request, use:
 - \`agentDefaultsPayload.url\` as your \`ws://\` or \`wss://\` gateway URL
 - \`agentDefaultsPayload.headers["x-openclaw-token"]\` with your gateway token
 - (legacy accepted) \`agentDefaultsPayload.headers["x-openclaw-auth"]\`
-- Keep device auth enabled (recommended). If \`devicePrivateKeyPem\` is omitted, Paperclip will generate and persist one during join so pairing approvals remain stable.
+- Keep device auth enabled (recommended). If \`devicePrivateKeyPem\` is omitted, MarketingOs will generate and persist one during join so pairing approvals remain stable.
 - Only use \`disableDeviceAuth=true\` for special environments where pairing cannot be completed.
 
 Do NOT use \`/v1/responses\` or \`/hooks/*\` in this join flow.
 
-Before you do anything, please respond to your user that you understand the instructions and you're going to work on them. Then do the step above in another session called "paperclip-onboarding" and then tell your user when you're done. Update your user in intermediate steps along the way so they know what's going on.
+Before you do anything, please respond to your user that you understand the instructions and you're going to work on them. Then do the step above in another session called "marketingos-onboarding" and then tell your user when you're done. Update your user in intermediate steps along the way so they know what's going on.
 
-Then after you've connected to Paperclip (exchanged keys etc.) you MUST review and follow the onboarding instructions in onboarding.txt they give you.
+Then after you've connected to MarketingOs (exchanged keys etc.) you MUST review and follow the onboarding instructions in onboarding.txt they give you.
 
 `;
 }

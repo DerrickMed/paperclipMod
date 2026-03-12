@@ -1,6 +1,7 @@
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { TextDecoder } from "node:util";
 import { notFound } from "../errors.js";
 import { resolvePaperclipInstanceRoot } from "../home-paths.js";
 
@@ -51,6 +52,35 @@ function resolveWithin(basePath: string, relativePath: string) {
 }
 
 function createLocalFileRunLogStore(basePath: string): RunLogStore {
+  const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+  function safeDecodeUtf8Slice(buf: Buffer) {
+    if (buf.length === 0) return { content: "", consumedBytes: 0 };
+
+    // Skip leading continuation bytes when reading from non-zero offsets.
+    let trimStart = 0;
+    while (trimStart < buf.length && (buf[trimStart]! & 0xc0) === 0x80) {
+      trimStart++;
+    }
+    if (trimStart >= buf.length) return { content: "", consumedBytes: trimStart };
+
+    // Drop up to 3 trailing bytes to avoid incomplete UTF-8 code points.
+    for (let trailingDrop = 0; trailingDrop <= 3; trailingDrop++) {
+      const end = buf.length - trailingDrop;
+      if (end <= trimStart) break;
+      try {
+        const slice = buf.subarray(trimStart, end);
+        const content = utf8Decoder.decode(slice);
+        return { content, consumedBytes: end };
+      } catch {
+        // Try with more trailing bytes trimmed.
+      }
+    }
+
+    const fallback = buf.subarray(trimStart).toString("utf8");
+    return { content: fallback, consumedBytes: buf.length };
+  }
+
   async function ensureDir(relativeDir: string) {
     const dir = resolveWithin(basePath, relativeDir);
     await fs.mkdir(dir, { recursive: true });
@@ -77,8 +107,10 @@ function createLocalFileRunLogStore(basePath: string): RunLogStore {
       stream.on("end", () => resolve());
     });
 
-    const content = Buffer.concat(chunks).toString("utf8");
-    const nextOffset = end + 1 < stat.size ? end + 1 : undefined;
+    const buf = Buffer.concat(chunks);
+    const { content, consumedBytes } = safeDecodeUtf8Slice(buf);
+    const actualEnd = start + Math.max(consumedBytes - 1, -1);
+    const nextOffset = actualEnd + 1 < stat.size ? actualEnd + 1 : undefined;
     return { content, nextOffset };
   }
 

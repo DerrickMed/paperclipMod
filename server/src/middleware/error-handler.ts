@@ -53,7 +53,14 @@ export function errorHandler(
   }
 
   if (err instanceof ZodError) {
-    res.status(400).json({ error: "Validation error", details: err.errors });
+    const hint = err.issues
+      .map((i) => {
+        const p = i.path.join(".") || "(root)";
+        const extra = i.code === "invalid_enum_value" ? ` (expected: ${(i as any).options?.join(", ")})` : "";
+        return `${p}: ${i.message}${extra}`;
+      })
+      .join("; ");
+    res.status(400).json({ error: "Validation error", details: err.errors, hint });
     return;
   }
 

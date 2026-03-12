@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ISSUE_PRIORITIES, ISSUE_STATUSES } from "../constants.js";
+import { ISSUE_PRIORITIES, ISSUE_STATUSES, MARKETING_WORK_TYPES } from "../constants.js";
 
 export const issueAssigneeAdapterOverridesSchema = z
   .object({
@@ -20,6 +20,11 @@ export const createIssueSchema = z.object({
   assigneeUserId: z.string().optional().nullable(),
   requestDepth: z.number().int().nonnegative().optional().default(0),
   billingCode: z.string().optional().nullable(),
+  marketingCampaignId: z.string().uuid().optional().nullable(),
+  marketingChannelId: z.string().uuid().optional().nullable(),
+  marketingAudienceSegmentId: z.string().uuid().optional().nullable(),
+  marketingExperimentId: z.string().uuid().optional().nullable(),
+  marketingWorkType: z.enum(MARKETING_WORK_TYPES).optional().nullable(),
   assigneeAdapterOverrides: issueAssigneeAdapterOverridesSchema.optional().nullable(),
   labelIds: z.array(z.string().uuid()).optional(),
 });

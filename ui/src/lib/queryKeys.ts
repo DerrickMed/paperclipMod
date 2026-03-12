@@ -41,6 +41,27 @@ export const queryKeys = {
     list: (companyId: string) => ["goals", companyId] as const,
     detail: (id: string) => ["goals", "detail", id] as const,
   },
+  marketing: {
+    overview: (companyId: string) => ["marketing", companyId, "overview"] as const,
+    campaigns: (companyId: string) => ["marketing", companyId, "campaigns"] as const,
+    campaign: (companyId: string, campaignId: string) =>
+      ["marketing", companyId, "campaigns", campaignId] as const,
+    channels: (companyId: string) => ["marketing", companyId, "channels"] as const,
+    segments: (companyId: string) => ["marketing", companyId, "segments"] as const,
+    contentAssets: (companyId: string) => ["marketing", companyId, "content-assets"] as const,
+    calendar: (companyId: string) => ["marketing", companyId, "calendar"] as const,
+    experiments: (companyId: string) => ["marketing", companyId, "experiments"] as const,
+    metrics: (companyId: string) => ["marketing", companyId, "metrics"] as const,
+    insights: (companyId: string) => ["marketing", companyId, "insights"] as const,
+    memoryDocuments: (companyId: string) => ["marketing", companyId, "memory-documents"] as const,
+    agentTemplates: (companyId: string) => ["marketing", companyId, "agent-templates"] as const,
+    pods: (companyId: string) => ["marketing", companyId, "pods"] as const,
+    skills: (companyId: string) => ["marketing", companyId, "skills"] as const,
+    apis: (companyId: string) => ["marketing", companyId, "apis"] as const,
+    customApis: (companyId: string) => ["marketing", companyId, "custom-apis"] as const,
+    tools: (companyId: string) => ["marketing", companyId, "tools"] as const,
+    agentSkills: (agentId: string) => ["marketing", "agent-skills", agentId] as const,
+  },
   approvals: {
     list: (companyId: string, status?: string) =>
       ["approvals", companyId, status] as const,

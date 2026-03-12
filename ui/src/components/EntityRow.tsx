@@ -33,7 +33,7 @@ export function EntityRow({
     className
   );
 
-  const content = (
+  const body = (
     <>
       {leading && <div className="flex items-center gap-2 shrink-0">{leading}</div>}
       <div className="flex-1 min-w-0">
@@ -49,21 +49,35 @@ export function EntityRow({
           <p className="text-xs text-muted-foreground truncate mt-0.5">{subtitle}</p>
         )}
       </div>
-      {trailing && <div className="flex items-center gap-2 shrink-0">{trailing}</div>}
     </>
   );
 
   if (to) {
     return (
-      <Link to={to} className={cn(classes, "no-underline text-inherit")} onClick={onClick}>
-        {content}
-      </Link>
+      <div className={cn(classes, "relative")}>
+        <Link
+          to={to}
+          className="absolute inset-0 z-0 no-underline"
+          onClick={onClick}
+          tabIndex={-1}
+          aria-hidden="true"
+        />
+        <div className="flex items-center gap-3 pointer-events-none relative z-[1] w-full min-w-0">
+          {body}
+        </div>
+        {trailing && (
+          <div className="flex items-center gap-2 shrink-0 pointer-events-none relative z-[1]">
+            {trailing}
+          </div>
+        )}
+      </div>
     );
   }
 
   return (
     <div className={classes} onClick={onClick}>
-      {content}
+      {body}
+      {trailing && <div className="flex items-center gap-2 shrink-0">{trailing}</div>}
     </div>
   );
 }

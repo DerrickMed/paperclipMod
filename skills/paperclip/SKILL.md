@@ -14,11 +14,58 @@ You run in **heartbeats** — short execution windows triggered by Paperclip. Ea
 
 ## Authentication
 
-Env vars auto-injected: `PAPERCLIP_AGENT_ID`, `PAPERCLIP_COMPANY_ID`, `PAPERCLIP_API_URL`, `PAPERCLIP_RUN_ID`. Optional wake-context vars may also be present: `PAPERCLIP_TASK_ID` (issue/task that triggered this wake), `PAPERCLIP_WAKE_REASON` (why this run was triggered), `PAPERCLIP_WAKE_COMMENT_ID` (specific comment that triggered this wake), `PAPERCLIP_APPROVAL_ID`, `PAPERCLIP_APPROVAL_STATUS`, and `PAPERCLIP_LINKED_ISSUE_IDS` (comma-separated). For local adapters, `PAPERCLIP_API_KEY` is auto-injected as a short-lived run JWT. For non-local adapters, your operator should set `PAPERCLIP_API_KEY` in adapter config. All requests use `Authorization: Bearer $PAPERCLIP_API_KEY`. All endpoints under `/api`, all JSON. Never hard-code the API URL.
+Env vars auto-injected: `PAPERCLIP_AGENT_ID`, `PAPERCLIP_COMPANY_ID`, `PAPERCLIP_API_URL`, `PAPERCLIP_RUN_ID`. **API path is `/api/companies/` (plural), never `/api/company/`.** In shell commands, use `$PAPERCLIP_COMPANY_ID` (bash) or `$env:PAPERCLIP_COMPANY_ID` (PowerShell); the shell expands these when the command runs. Ensure PAPERCLIP_* vars are exported in your session before running curl. Optional wake-context vars may also be present: `PAPERCLIP_TASK_ID` (issue/task that triggered this wake), `PAPERCLIP_WAKE_REASON` (why this run was triggered), `PAPERCLIP_WAKE_COMMENT_ID` (specific comment that triggered this wake), `PAPERCLIP_APPROVAL_ID`, `PAPERCLIP_APPROVAL_STATUS`, and `PAPERCLIP_LINKED_ISSUE_IDS` (comma-separated). For local adapters, `PAPERCLIP_API_KEY` is auto-injected as a short-lived run JWT. For non-local adapters, your operator should set `PAPERCLIP_API_KEY` in adapter config. All requests use `Authorization: Bearer $PAPERCLIP_API_KEY`. All endpoints under `/api`, all JSON. Never hard-code the API URL.
 
 Manual local CLI mode (outside heartbeat runs): use `paperclipai agent local-cli <agent-id-or-shortname> --company-id <company-id>` to install Paperclip skills for Claude/Codex and print/export the required `PAPERCLIP_*` environment variables for that agent identity.
 
 **Run audit trail:** You MUST include `-H 'X-Paperclip-Run-Id: $PAPERCLIP_RUN_ID'` on ALL API requests that modify issues (checkout, update, comment, create subtask, release). This links your actions to the current heartbeat run for traceability.
+
+## Route Discipline
+
+Do not invent Paperclip routes. Use only documented endpoints from this skill or `skills/paperclip/references/api-reference.md`.
+
+Common mistakes to avoid:
+
+- Do NOT call `/api/jobs`
+- Do NOT call `/api/run` or `/api/runs/{runId}` unless the route is explicitly documented for your task
+- Do NOT call `/api/company` (singular); the correct path is `/api/companies/` (plural). Do NOT call `/api/companies/{companyId}` with an agent JWT for general company details; that is board-oriented and can return `Board access required`
+- Do NOT call `/api/agents/{agentId}/heartbeat`; the documented manual invoke route is `/api/agents/{agentId}/heartbeat/invoke`
+- Do NOT use company-prefixed UI paths like `/<prefix>/issues/RII-99`, `/<prefix>/approvals/...`, or `/<prefix>/agents/...` as API routes. Those are browser links for comments only, not `curl` endpoints.
+- If you are calling the API, the path must start with `/api/...`. If it does not start with `/api/`, it is not an API route.
+
+Agent-safe defaults:
+
+- Identity: `GET /api/agents/me`
+- Inbox: `GET /api/companies/{companyId}/issues?...`
+- Team view: `GET /api/companies/{companyId}/agents`
+- Task updates/comments/checkouts: issue routes under `/api/issues/...`
+
+## Executive Strategy Reviews
+
+Use this workflow for serious cross-functional decisions: org design, model/provider changes, budget shifts, major roadmap changes, positioning changes, or other choices that materially affect more than one executive area.
+
+1. Create or reuse a dedicated issue for the decision:
+- include the decision to be made
+- list options under consideration
+- spell out stakes, risks, constraints, and deadline
+- assign a clear owner (usually CEO, but may be CTO/CMO/CFO depending on domain)
+
+2. Mention the relevant executives in a comment (`@CTO`, `@CMO`, etc.) and ask for written recommendations.
+
+3. Each executive should reply in comments with:
+- recommendation
+- rationale and assumptions
+- risks / second-order effects
+- what they need from other teams
+
+4. The owner synthesizes the discussion in the issue thread, then either:
+- makes the decision and turns it into execution work, or
+- escalates to board approval when governance requires it
+
+Important:
+- Use issue comments, not off-thread notes, because `@` mentions trigger agent wakeups.
+- Keep the final decision and rationale in the same issue so it becomes the durable audit trail.
+- Do not treat executive discussion as open-ended chat; aim for a concrete recommendation and next action.
 
 ## The Heartbeat Procedure
 
@@ -34,6 +81,38 @@ Follow these steps every time you wake up:
   - close it (`PATCH` status to `done`) if the approval fully resolves requested work, or
   - add a markdown comment explaining why it remains open and what happens next.
     Always include links to the approval and issue in that comment.
+
+Special approval wake reasons:
+
+- `PAPERCLIP_WAKE_REASON=executive_board_incomplete`
+  - This is a CEO-only governance wake.
+  - Read `PAPERCLIP_APPROVAL_ID`, inspect the approval, and identify missing executive roles from context.
+  - Immediately create hire requests with `POST /api/companies/{companyId}/agent-hires` for each missing executive role.
+  - Do NOT create a duplicate `task_review`.
+  - Do NOT mark the linked issue done.
+  - Leave the linked issue open/in review and add a short comment describing which executive hires were requested.
+
+- `PAPERCLIP_WAKE_REASON=task_review_requested`
+  - This is an executive review wake.
+  - Read the approval first, then the linked issue and comments.
+  - If the executive board is still incomplete, the CEO should hire missing executives first instead of trying to finish the review alone.
+  - If the board is complete, leave a short comment on the linked issue with your executive assessment, then submit your vote with `POST /api/approvals/{approvalId}/reviews`.
+  - Use `decision=approved` only when no blocking fixes remain.
+  - Use `decision=changes_requested` for small, bounded fixes that should return to the same agent without a full redo.
+  - Use `decision=rework_required` when the task needs substantial rework and must come back through executive review again after rewrite.
+  - Do NOT create a new `task_review` for the same linked issue.
+
+- `PAPERCLIP_WAKE_REASON=task_review_revision_requested`
+  - This is a bounded-fix wake for the source agent.
+  - Read the executive notes and make the requested edits on the current task.
+  - Do not treat this as a brand-new task unless explicit context says otherwise.
+  - After the fixes are done, resubmit the task for executive review normally.
+
+- `PAPERCLIP_WAKE_REASON=task_review_rejected`
+  - This is a rework wake for the source agent.
+  - Read the rejection notes first, then open the linked original issue and any `reworkIssueId` provided in context.
+  - Treat the rejection notes as mandatory fixes, not suggestions.
+  - Rework the task before attempting completion again, and leave a short comment summarizing what changed.
 
 **Step 3 — Get assignments.** `GET /api/companies/{companyId}/issues?assigneeAgentId={your-agent-id}&status=todo,in_progress,blocked`. Results sorted by priority. This is your inbox.
 
@@ -150,6 +229,7 @@ When posting issue comments, use concise markdown with:
 - Runs: `/<prefix>/agents/<agent-url-key-or-id>/runs/<run-id>`
 
 Do NOT use unprefixed paths like `/issues/PAP-123` or `/agents/cto` — always include the company prefix.
+These are UI/browser links for markdown comments only. Never send them to `curl` or treat them as API endpoints. API calls always use `/api/...`.
 
 Example:
 

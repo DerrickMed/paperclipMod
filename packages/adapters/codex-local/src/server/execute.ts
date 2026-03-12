@@ -75,31 +75,36 @@ async function resolvePaperclipSkillsDir(): Promise<string | null> {
   return null;
 }
 
-async function ensureCodexSkillsInjected(onLog: AdapterExecutionContext["onLog"]) {
-  const skillsDir = await resolvePaperclipSkillsDir();
-  if (!skillsDir) return;
+async function ensureCodexSkillsInjected(onLog: AdapterExecutionContext["onLog"], extraSkillDirs: string[] = []) {
+  const sourceDirs = [
+    await resolvePaperclipSkillsDir(),
+    ...extraSkillDirs,
+  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  if (sourceDirs.length === 0) return;
 
   const skillsHome = path.join(codexHomeDir(), "skills");
   await fs.mkdir(skillsHome, { recursive: true });
-  const entries = await fs.readdir(skillsDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const source = path.join(skillsDir, entry.name);
-    const target = path.join(skillsHome, entry.name);
-    const existing = await fs.lstat(target).catch(() => null);
-    if (existing) continue;
+  for (const sourceDir of sourceDirs) {
+    const entries = await fs.readdir(sourceDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const source = path.join(sourceDir, entry.name);
+      const target = path.join(skillsHome, entry.name);
+      const existing = await fs.lstat(target).catch(() => null);
+      if (existing) continue;
 
-    try {
-      await fs.symlink(source, target);
-      await onLog(
-        "stderr",
-        `[paperclip] Injected Codex skill "${entry.name}" into ${skillsHome}\n`,
-      );
-    } catch (err) {
-      await onLog(
-        "stderr",
-        `[paperclip] Failed to inject Codex skill "${entry.name}" into ${skillsHome}: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
+      try {
+        await fs.symlink(source, target);
+        await onLog(
+          "stderr",
+          `[paperclip] Injected Codex skill "${entry.name}" into ${skillsHome}\n`,
+        );
+      } catch (err) {
+        await onLog(
+          "stderr",
+          `[paperclip] Failed to inject Codex skill "${entry.name}" into ${skillsHome}: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+      }
     }
   }
 }
@@ -139,7 +144,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const effectiveWorkspaceCwd = useConfiguredInsteadOfAgentHome ? "" : workspaceCwd;
   const cwd = effectiveWorkspaceCwd || configuredCwd || process.cwd();
   await ensureAbsoluteDirectory(cwd, { createIfMissing: true });
-  await ensureCodexSkillsInjected(onLog);
+  await ensureCodexSkillsInjected(
+    onLog,
+    typeof config.paperclipAssignedSkillsDir === "string" ? [config.paperclipAssignedSkillsDir] : [],
+  );
   const envConfig = parseObject(config.env);
   const hasExplicitApiKey =
     typeof envConfig.PAPERCLIP_API_KEY === "string" && envConfig.PAPERCLIP_API_KEY.trim().length > 0;

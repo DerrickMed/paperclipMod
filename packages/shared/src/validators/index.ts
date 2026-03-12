@@ -43,6 +43,18 @@ export {
   type TestAdapterEnvironment,
   type UpdateAgentPermissions,
 } from "./agent.js";
+export {
+  createAgentSkillSchema,
+  updateAgentSkillSchema,
+  importAgentSkillsSchema,
+  exportAgentSkillsSchema,
+  replaceAgentSkillAssignmentsSchema,
+  type CreateAgentSkill,
+  type UpdateAgentSkill,
+  type ImportAgentSkills,
+  type ExportAgentSkills,
+  type ReplaceAgentSkillAssignments,
+} from "./agent-skill.js";
 
 export {
   createProjectSchema,
@@ -54,6 +66,53 @@ export {
   type CreateProjectWorkspace,
   type UpdateProjectWorkspace,
 } from "./project.js";
+
+export {
+  createMarketingChannelSchema,
+  updateMarketingChannelSchema,
+  createMarketingAudienceSegmentSchema,
+  updateMarketingAudienceSegmentSchema,
+  createMarketingCampaignSchema,
+  updateMarketingCampaignSchema,
+  createMarketingContentAssetSchema,
+  updateMarketingContentAssetSchema,
+  createMarketingExperimentSchema,
+  updateMarketingExperimentSchema,
+  createMarketingExperimentVariantSchema,
+  createMarketingMetricSchema,
+  createMarketingInsightSchema,
+  createMarketingMemoryDocumentSchema,
+  createMarketingAgentTemplateHireDraftSchema,
+  marketingMemorySearchSchema,
+  executeMarketingToolSchema,
+  createCustomApiDefinitionSchema,
+  updateCustomApiDefinitionSchema,
+  marketingAgentTemplateSchema,
+  marketingPodTemplateSchema,
+  marketingTaskContextSchema,
+  createMarketingAdSpendEventSchema,
+  type CreateMarketingChannel,
+  type UpdateMarketingChannel,
+  type CreateMarketingAudienceSegment,
+  type UpdateMarketingAudienceSegment,
+  type CreateMarketingCampaign,
+  type UpdateMarketingCampaign,
+  type CreateMarketingContentAsset,
+  type UpdateMarketingContentAsset,
+  type CreateMarketingExperiment,
+  type UpdateMarketingExperiment,
+  type CreateMarketingExperimentVariant,
+  type CreateMarketingMetric,
+  type CreateMarketingInsight,
+  type CreateMarketingMemoryDocument,
+  type CreateMarketingAgentTemplateHireDraft,
+  type MarketingMemorySearch,
+  type ExecuteMarketingTool,
+  type CreateCustomApiDefinition,
+  type UpdateCustomApiDefinition,
+  type MarketingTaskContextInput,
+  type CreateMarketingAdSpendEvent,
+} from "./marketing.js";
 
 export {
   createIssueSchema,
@@ -85,11 +144,13 @@ export {
   requestApprovalRevisionSchema,
   resubmitApprovalSchema,
   addApprovalCommentSchema,
+  submitApprovalReviewSchema,
   type CreateApproval,
   type ResolveApproval,
   type RequestApprovalRevision,
   type ResubmitApproval,
   type AddApprovalComment,
+  type SubmitApprovalReview,
 } from "./approval.js";
 
 export {

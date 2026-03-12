@@ -66,8 +66,8 @@ export function ApprovalCard({
         </div>
       )}
 
-      {/* Actions */}
-      {(approval.status === "pending" || approval.status === "revision_requested") && (
+      {/* Actions — task_review approvals are handled by executive agents, not the human board */}
+      {(approval.status === "pending" || approval.status === "revision_requested") && approval.type !== "task_review" && (
         <div className="flex gap-2 mt-4 pt-3 border-t border-border">
           <Button
             size="sm"
@@ -85,6 +85,11 @@ export function ApprovalCard({
           >
             Reject
           </Button>
+        </div>
+      )}
+      {(approval.status === "pending" || approval.status === "revision_requested") && approval.type === "task_review" && (
+        <div className="mt-3 pt-3 border-t border-border">
+          <span className="text-xs text-muted-foreground italic">Awaiting executive agent review (CEO, CFO, CCO, CMO)</span>
         </div>
       )}
       <div className="mt-3">

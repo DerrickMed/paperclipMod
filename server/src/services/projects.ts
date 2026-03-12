@@ -1,6 +1,9 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
-import { projects, projectGoals, goals, projectWorkspaces } from "@paperclipai/db";
+import {
+  projects, projectGoals, goals, projectWorkspaces,
+  issues, issueComments, issueReadStates, issueAttachments, assets, costEvents,
+} from "@paperclipai/db";
 import {
   PROJECT_COLORS,
   deriveProjectUrlKey,
@@ -385,16 +388,34 @@ export function projectService(db: Db) {
       return enriched ?? null;
     },
 
-    remove: (id: string) =>
-      db
-        .delete(projects)
-        .where(eq(projects.id, id))
-        .returning()
-        .then((rows) => {
-          const row = rows[0] ?? null;
-          if (!row) return null;
-          return { ...row, urlKey: deriveProjectUrlKey(row.name, row.id) };
-        }),
+    remove: async (id: string) => {
+      const projectIssues = await db
+        .select({ id: issues.id })
+        .from(issues)
+        .where(eq(issues.projectId, id));
+      const issueIds = projectIssues.map((i) => i.id);
+
+      if (issueIds.length > 0) {
+        await db.update(issues).set({ parentId: null }).where(inArray(issues.parentId, issueIds));
+        await db.delete(issueComments).where(inArray(issueComments.issueId, issueIds));
+        await db.delete(issueReadStates).where(inArray(issueReadStates.issueId, issueIds));
+        await db.update(costEvents).set({ issueId: null }).where(inArray(costEvents.issueId, issueIds));
+        const attachmentAssetIds = await db
+          .select({ assetId: issueAttachments.assetId })
+          .from(issueAttachments)
+          .where(inArray(issueAttachments.issueId, issueIds));
+        await db.delete(issues).where(inArray(issues.id, issueIds));
+        if (attachmentAssetIds.length > 0) {
+          await db.delete(assets).where(inArray(assets.id, attachmentAssetIds.map((r) => r.assetId)));
+        }
+      }
+
+      await db.update(costEvents).set({ projectId: null }).where(eq(costEvents.projectId, id));
+      const rows = await db.delete(projects).where(eq(projects.id, id)).returning();
+      const row = rows[0] ?? null;
+      if (!row) return null;
+      return { ...row, urlKey: deriveProjectUrlKey(row.name, row.id) };
+    },
 
     listWorkspaces: async (projectId: string): Promise<ProjectWorkspace[]> => {
       const rows = await db

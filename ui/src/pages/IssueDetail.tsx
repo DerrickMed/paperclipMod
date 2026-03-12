@@ -21,6 +21,7 @@ import type { MentionOption } from "../components/MarkdownEditor";
 import { StatusIcon } from "../components/StatusIcon";
 import { PriorityIcon } from "../components/PriorityIcon";
 import { StatusBadge } from "../components/StatusBadge";
+import { BoardMeetingPanel } from "../components/BoardMeetingPanel";
 import { Identity } from "../components/Identity";
 import { Separator } from "@/components/ui/separator";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -39,6 +40,7 @@ import {
   MessageSquare,
   MoreHorizontal,
   Paperclip,
+  Shield,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
@@ -452,6 +454,14 @@ export function IssueDetail() {
     },
   });
 
+  const deleteIssue = useMutation({
+    mutationFn: () => issuesApi.remove(issueId!),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.issues.list(selectedCompanyId!) });
+      navigate("/issues/all");
+    },
+  });
+
   const deleteAttachment = useMutation({
     mutationFn: (attachmentId: string) => issuesApi.deleteAttachment(attachmentId),
     onSuccess: () => {
@@ -471,6 +481,16 @@ export function IssueDetail() {
       { label: hasLiveRuns ? `🔵 ${titleLabel}` : titleLabel },
     ]);
   }, [setBreadcrumbs, issue, issueId, hasLiveRuns]);
+
+  useEffect(() => {
+    if (!linkedApprovals || linkedApprovals.length === 0) return;
+    const hasPendingTaskReview = linkedApprovals.some(
+      (a) => a.type === "task_review" && a.status === "pending",
+    );
+    if (hasPendingTaskReview && issue?.status === "in_review") {
+      setDetailTab("board-meetings");
+    }
+  }, [linkedApprovals, issue?.status]);
 
   // Redirect to identifier-based URL if navigated via UUID
   useEffect(() => {
@@ -644,6 +664,19 @@ export function IssueDetail() {
                 <EyeOff className="h-3 w-3" />
                 Hide this Issue
               </button>
+              <button
+                className="flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-accent/50 text-destructive"
+                disabled={deleteIssue.isPending}
+                onClick={() => {
+                  const confirmed = window.confirm("Delete this issue permanently? This cannot be undone.");
+                  if (!confirmed) return;
+                  deleteIssue.mutate();
+                  setMoreOpen(false);
+                }}
+              >
+                <Trash2 className="h-3 w-3" />
+                {deleteIssue.isPending ? "Deleting…" : "Delete Issue"}
+              </button>
             </PopoverContent>
             </Popover>
           </div>
@@ -751,6 +784,15 @@ export function IssueDetail() {
             <MessageSquare className="h-3.5 w-3.5" />
             Comments
           </TabsTrigger>
+          {linkedApprovals && linkedApprovals.length > 0 && (
+            <TabsTrigger value="board-meetings" className="gap-1.5">
+              <Shield className="h-3.5 w-3.5" />
+              Executive Meetings
+              <span className="ml-0.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none">
+                {linkedApprovals.length}
+              </span>
+            </TabsTrigger>
+          )}
           <TabsTrigger value="subissues" className="gap-1.5">
             <ListTree className="h-3.5 w-3.5" />
             Sub-issues
@@ -788,6 +830,14 @@ export function IssueDetail() {
             }}
             liveRunSlot={<LiveRunWidget issueId={issueId!} companyId={issue.companyId} />}
           />
+        </TabsContent>
+
+        <TabsContent value="board-meetings">
+          {linkedApprovals && linkedApprovals.length > 0 ? (
+            <BoardMeetingPanel approvals={linkedApprovals} />
+          ) : (
+            <p className="text-xs text-muted-foreground">No executive meetings for this task.</p>
+          )}
         </TabsContent>
 
         <TabsContent value="subissues">
@@ -837,43 +887,6 @@ export function IssueDetail() {
           )}
         </TabsContent>
       </Tabs>
-
-      {linkedApprovals && linkedApprovals.length > 0 && (
-        <Collapsible
-          open={secondaryOpen.approvals}
-          onOpenChange={(open) => setSecondaryOpen((prev) => ({ ...prev, approvals: open }))}
-          className="rounded-lg border border-border"
-        >
-          <CollapsibleTrigger className="flex w-full items-center justify-between px-3 py-2 text-left">
-            <span className="text-sm font-medium text-muted-foreground">
-              Linked Approvals ({linkedApprovals.length})
-            </span>
-            <ChevronDown
-              className={cn("h-4 w-4 text-muted-foreground transition-transform", secondaryOpen.approvals && "rotate-180")}
-            />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="border-t border-border divide-y divide-border">
-              {linkedApprovals.map((approval) => (
-                <Link
-                  key={approval.id}
-                  to={`/approvals/${approval.id}`}
-                  className="flex items-center justify-between px-3 py-2 text-xs hover:bg-accent/20 transition-colors"
-                >
-                  <div className="flex items-center gap-2">
-                    <StatusBadge status={approval.status} />
-                    <span className="font-medium">
-                      {approval.type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
-                    </span>
-                    <span className="font-mono text-muted-foreground">{approval.id.slice(0, 8)}</span>
-                  </div>
-                  <span className="text-muted-foreground">{relativeTime(approval.createdAt)}</span>
-                </Link>
-              ))}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
 
       {linkedRuns && linkedRuns.length > 0 && (
         <Collapsible

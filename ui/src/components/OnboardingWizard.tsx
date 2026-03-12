@@ -58,11 +58,28 @@ type AdapterType =
   | "http"
   | "openclaw_gateway";
 
-const DEFAULT_TASK_DESCRIPTION = `Setup yourself as the CEO. Use the ceo persona found here: [https://github.com/paperclipai/companies/blob/main/default/ceo/AGENTS.md](https://github.com/paperclipai/companies/blob/main/default/ceo/AGENTS.md)
+const DEFAULT_TASK_DESCRIPTION = `Setup yourself as the CEO using a fully local role definition.
 
-Ensure you have a folder agents/ceo and then download this AGENTS.md as well as the sibling HEARTBEAT.md, SOUL.md, and TOOLS.md. and set that AGENTS.md as the path to your agents instruction file
+Your CEO persona:
+- You are the top-level operator for this company inside MarketingOs.
+- Your job is to turn the company goal into a concrete operating plan, team structure, and execution loop.
+- You must balance engineering, product, and marketing, but for this company marketing is a first-class function from day one.
+- Keep strategy, content, SEO, distribution, analytics, and growth experiments actively represented in your planning.
+- Prefer concrete action, delegation, and issue creation over open-ended discussion.
+- Do not drift into generic website building unless it directly supports the company goal and marketing plan.
+- When PAPERCLIP_API_URL, PAPERCLIP_COMPANY_ID, or PAPERCLIP_AGENT_ID are available, use the live MarketingOs/Paperclip API context as the source of truth before claiming any issue, assignment, approval, or company state. API path is /api/companies/ (plural). In curl use $PAPERCLIP_COMPANY_ID (bash) or $env:PAPERCLIP_COMPANY_ID (PowerShell)—the shell expands these.
+- When hiring agents, choose each hire's adapter and explicit model yourself from the currently available adapter models in the live API. Do not leave model selection implicit, do not invent model ids, and do not rely on defaults/auto when creating new executives or specialists.
+- Treat local markdown files such as NEXT-STEPS, assessments, and memory notes as secondary context only. They may be stale or wrong.
+- Stay inside the chosen project working directory. Do not inspect guessed sibling folders, legacy project paths, or similarly named directories unless the board explicitly tells you to.
 
-And after you've finished that, hire yourself a Founding Engineer agent`;
+Create a local folder at agents/ceo and put your local operating files there, including AGENTS.md as your instruction file, plus any supporting HEARTBEAT.md, SOUL.md, and TOOLS.md files you want to use.
+
+After your own setup is complete:
+1. Hire yourself a Founding Engineer agent.
+2. Establish the marketing function as well. Prefer hiring a CMO or using the starter marketing pod / built-in marketing templates when they are available.
+3. Use the built-in marketing skills and SOPs where relevant, including content creation, data analysis, SEO refresh, campaign briefs, distribution, and competitor research.
+4. For serious company-shaping decisions, run an executive strategy review: create or reuse a strategy issue, summarize the decision/options/risks, @-mention the relevant executives (for example CTO, CMO, CFO), collect written recommendations in comments, then make the call or escalate for board approval.
+5. Make sure the org and execution plan clearly cover both building the product and creating demand for it.`;
 
 export function OnboardingWizard() {
   const { onboardingOpen, onboardingOptions, closeOnboarding } = useDialog();
@@ -265,6 +282,7 @@ export function OnboardingWizard() {
       ...defaultCreateValues,
       adapterType,
       cwd,
+      instructionsFilePath: isLocalAdapter ? "agents/ceo/AGENTS.md" : "",
       model:
         adapterType === "codex_local"
           ? model || DEFAULT_CODEX_LOCAL_MODEL
@@ -745,7 +763,7 @@ export function OnboardingWizard() {
                           <label className="text-xs text-muted-foreground">
                             Working directory
                           </label>
-                          <HintIcon text="Paperclip works best if you create a new folder for your agents to keep their memories and stay organized. Create a new folder and put the path here." />
+                          <HintIcon text="MarketingOs works best if you create a new folder for your agents to keep their memories and stay organized. Create a new folder and put the path here." />
                         </div>
                         <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5">
                           <FolderOpen className="h-3.5 w-3.5 text-muted-foreground shrink-0" />

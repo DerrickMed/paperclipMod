@@ -1,0 +1,1 @@
+ALTER TABLE "companies" ADD COLUMN "marketing_activation_token" text;

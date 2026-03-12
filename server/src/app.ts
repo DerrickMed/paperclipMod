@@ -24,6 +24,7 @@ import { sidebarBadgeRoutes } from "./routes/sidebar-badges.js";
 import { llmRoutes } from "./routes/llms.js";
 import { assetRoutes } from "./routes/assets.js";
 import { accessRoutes } from "./routes/access.js";
+import { marketingRoutes } from "./routes/marketing.js";
 import type { BetterAuthSessionResult } from "./auth/better-auth.js";
 
 type UiMode = "none" | "static" | "vite-dev";
@@ -90,6 +91,12 @@ export async function createApp(
 
   // Mount API routes
   const api = Router();
+  api.use((req, _res, next) => {
+    if (req.path.startsWith("/company/") || req.path === "/company") {
+      req.url = req.path.replace(/^\/company/, "/companies") + (req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "");
+    }
+    next();
+  });
   api.use(boardMutationGuard());
   api.use(
     "/health",
@@ -112,6 +119,7 @@ export async function createApp(
   api.use(activityRoutes(db));
   api.use(dashboardRoutes(db));
   api.use(sidebarBadgeRoutes(db));
+  api.use(marketingRoutes(db));
   api.use(
     accessRoutes(db, {
       deploymentMode: opts.deploymentMode,

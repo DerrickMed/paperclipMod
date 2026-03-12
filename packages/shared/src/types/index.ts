@@ -22,7 +22,7 @@ export type {
   IssueLabel,
 } from "./issue.js";
 export type { Goal } from "./goal.js";
-export type { Approval, ApprovalComment } from "./approval.js";
+export type { Approval, ApprovalReview, ApprovalComment } from "./approval.js";
 export type {
   SecretProvider,
   SecretVersionSelector,
@@ -34,6 +34,35 @@ export type {
   SecretProviderDescriptor,
 } from "./secrets.js";
 export type { CostEvent, CostSummary, CostByAgent } from "./cost.js";
+export type {
+  AgentSkill,
+  AgentSkillAssignment,
+  AgentSkillWithAssignment,
+  AgentSkillMarkdownFile,
+} from "./agent-skill.js";
+export type { CompanyApiDefinition } from "./marketing.js";
+export type {
+  MarketingChannel,
+  MarketingAudienceSegment,
+  MarketingCampaign,
+  MarketingContentAsset,
+  MarketingExperiment,
+  MarketingExperimentVariant,
+  MarketingConversionMetric,
+  MarketingInsight,
+  MarketingMemoryDocument,
+  MarketingMemoryEmbedding,
+  MarketingMemorySearchResult,
+  MarketingModelTier,
+  MarketingAgentTemplateHireDefaults,
+  MarketingAgentTemplate,
+  MarketingPodTemplate,
+  MarketingOverview,
+  MarketingCalendarEntry,
+  MarketingTaskContext,
+  MarketingAdSpendEvent,
+  MarketingAdSpendSummary,
+} from "./marketing.js";
 export type {
   HeartbeatRun,
   HeartbeatRunEvent,

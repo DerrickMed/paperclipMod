@@ -9,6 +9,12 @@ import {
   SquarePen,
   Network,
   Settings,
+  Megaphone,
+  CalendarDays,
+  FlaskConical,
+  BarChart3,
+  BookCopy,
+  Plug,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { SidebarSection } from "./SidebarSection";
@@ -89,6 +95,16 @@ export function Sidebar() {
         <SidebarSection label="Work">
           <SidebarNavItem to="/issues" label="Issues" icon={CircleDot} />
           <SidebarNavItem to="/goals" label="Goals" icon={Target} />
+        </SidebarSection>
+
+        <SidebarSection label="Marketing">
+          <SidebarNavItem to="/marketing/campaigns" label="Campaigns" icon={Megaphone} />
+          <SidebarNavItem to="/marketing/calendar" label="Calendar" icon={CalendarDays} />
+          <SidebarNavItem to="/marketing/experiments" label="Experiments" icon={FlaskConical} />
+          <SidebarNavItem to="/marketing/metrics" label="Metrics" icon={BarChart3} />
+          <SidebarNavItem to="/marketing/org" label="Marketing Org" icon={Network} />
+          <SidebarNavItem to="/marketing/skills" label="Skills" icon={BookCopy} />
+          <SidebarNavItem to="/marketing/apis" label="API Management" icon={Plug} />
         </SidebarSection>
 
         <SidebarProjects />

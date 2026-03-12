@@ -1,13 +1,15 @@
-import { UserPlus, Lightbulb, ShieldCheck } from "lucide-react";
+import { UserPlus, Lightbulb, ShieldCheck, ClipboardCheck } from "lucide-react";
 
 export const typeLabel: Record<string, string> = {
   hire_agent: "Hire Agent",
   approve_ceo_strategy: "CEO Strategy",
+  task_review: "Executive Task Review",
 };
 
 export const typeIcon: Record<string, typeof UserPlus> = {
   hire_agent: UserPlus,
   approve_ceo_strategy: Lightbulb,
+  task_review: ClipboardCheck,
 };
 
 export const defaultTypeIcon = ShieldCheck;
@@ -69,7 +71,18 @@ export function CeoStrategyPayload({ payload }: { payload: Record<string, unknow
   );
 }
 
+function TaskReviewPayload({ payload }: { payload: Record<string, unknown> }) {
+  return (
+    <div className="mt-3 space-y-1.5 text-sm">
+      <PayloadField label="Task" value={payload.issueSummary} />
+      <PayloadField label="Agent" value={payload.sourceAgentId} />
+      {!!payload.contentAssetId && <PayloadField label="Content" value={payload.contentAssetId} />}
+    </div>
+  );
+}
+
 export function ApprovalPayloadRenderer({ type, payload }: { type: string; payload: Record<string, unknown> }) {
   if (type === "hire_agent") return <HireAgentPayload payload={payload} />;
+  if (type === "task_review") return <TaskReviewPayload payload={payload} />;
   return <CeoStrategyPayload payload={payload} />;
 }

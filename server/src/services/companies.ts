@@ -22,10 +22,32 @@ import {
   invites,
   principalPermissionGrants,
   companyMemberships,
+  marketingChannels,
+  marketingAudienceSegments,
+  marketingCampaigns,
+  marketingContentAssets,
+  marketingExperiments,
+  marketingExperimentVariants,
+  marketingConversionMetrics,
+  marketingInsights,
+  marketingMemoryEmbeddings,
+  marketingMemoryDocuments,
+  companyApiDefinitions,
 } from "@paperclipai/db";
 
 export function companyService(db: Db) {
   const ISSUE_PREFIX_FALLBACK = "CMP";
+  type CompanyRow = typeof companies.$inferSelect;
+
+  function toPublicCompany(company: CompanyRow | null) {
+    if (!company) return null;
+    const {
+      marketingActivationToken: _marketingActivationToken,
+      marketingActivationKeyHash: _marketingActivationKeyHash,
+      ...publicCompany
+    } = company;
+    return publicCompany;
+  }
 
   function deriveIssuePrefixBase(name: string) {
     const normalized = name.toUpperCase().replace(/[^A-Z]/g, "");
@@ -60,7 +82,7 @@ export function companyService(db: Db) {
           .insert(companies)
           .values({ ...data, issuePrefix: candidate })
           .returning();
-        return rows[0];
+        return toPublicCompany(rows[0])!;
       } catch (error) {
         if (!isIssuePrefixConflict(error)) throw error;
       }
@@ -70,14 +92,14 @@ export function companyService(db: Db) {
   }
 
   return {
-    list: () => db.select().from(companies),
+    list: () => db.select().from(companies).then((rows) => rows.map((row) => toPublicCompany(row)!)),
 
     getById: (id: string) =>
       db
         .select()
         .from(companies)
         .where(eq(companies.id, id))
-        .then((rows) => rows[0] ?? null),
+        .then((rows) => toPublicCompany(rows[0] ?? null)),
 
     create: async (data: typeof companies.$inferInsert) => createCompanyWithUniquePrefix(data),
 
@@ -87,7 +109,7 @@ export function companyService(db: Db) {
         .set({ ...data, updatedAt: new Date() })
         .where(eq(companies.id, id))
         .returning()
-        .then((rows) => rows[0] ?? null),
+        .then((rows) => toPublicCompany(rows[0] ?? null)),
 
     archive: (id: string) =>
       db
@@ -95,7 +117,7 @@ export function companyService(db: Db) {
         .set({ status: "archived", updatedAt: new Date() })
         .where(eq(companies.id, id))
         .returning()
-        .then((rows) => rows[0] ?? null),
+        .then((rows) => toPublicCompany(rows[0] ?? null)),
 
     remove: (id: string) =>
       db.transaction(async (tx) => {
@@ -111,10 +133,21 @@ export function companyService(db: Db) {
         await tx.delete(approvalComments).where(eq(approvalComments.companyId, id));
         await tx.delete(approvals).where(eq(approvals.companyId, id));
         await tx.delete(companySecrets).where(eq(companySecrets.companyId, id));
+        await tx.delete(companyApiDefinitions).where(eq(companyApiDefinitions.companyId, id));
         await tx.delete(joinRequests).where(eq(joinRequests.companyId, id));
         await tx.delete(invites).where(eq(invites.companyId, id));
         await tx.delete(principalPermissionGrants).where(eq(principalPermissionGrants.companyId, id));
         await tx.delete(companyMemberships).where(eq(companyMemberships.companyId, id));
+        await tx.delete(marketingMemoryEmbeddings).where(eq(marketingMemoryEmbeddings.companyId, id));
+        await tx.delete(marketingMemoryDocuments).where(eq(marketingMemoryDocuments.companyId, id));
+        await tx.delete(marketingInsights).where(eq(marketingInsights.companyId, id));
+        await tx.delete(marketingConversionMetrics).where(eq(marketingConversionMetrics.companyId, id));
+        await tx.delete(marketingExperimentVariants).where(eq(marketingExperimentVariants.companyId, id));
+        await tx.delete(marketingExperiments).where(eq(marketingExperiments.companyId, id));
+        await tx.delete(marketingContentAssets).where(eq(marketingContentAssets.companyId, id));
+        await tx.delete(marketingCampaigns).where(eq(marketingCampaigns.companyId, id));
+        await tx.delete(marketingAudienceSegments).where(eq(marketingAudienceSegments.companyId, id));
+        await tx.delete(marketingChannels).where(eq(marketingChannels.companyId, id));
         await tx.delete(issues).where(eq(issues.companyId, id));
         await tx.delete(goals).where(eq(goals.companyId, id));
         await tx.delete(projects).where(eq(projects.companyId, id));
@@ -124,7 +157,7 @@ export function companyService(db: Db) {
           .delete(companies)
           .where(eq(companies.id, id))
           .returning();
-        return rows[0] ?? null;
+        return toPublicCompany(rows[0] ?? null);
       }),
 
     stats: () =>

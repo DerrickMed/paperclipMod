@@ -58,32 +58,36 @@ async function resolvePaperclipSkillsDir(): Promise<string | null> {
   return null;
 }
 
-async function ensurePiSkillsInjected(onLog: AdapterExecutionContext["onLog"]) {
-  const skillsDir = await resolvePaperclipSkillsDir();
-  if (!skillsDir) return;
+async function ensurePiSkillsInjected(onLog: AdapterExecutionContext["onLog"], extraSkillDirs: string[] = []) {
+  const sourceDirs = [
+    await resolvePaperclipSkillsDir(),
+    ...extraSkillDirs,
+  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  if (sourceDirs.length === 0) return;
 
   const piSkillsHome = path.join(os.homedir(), ".pi", "agent", "skills");
   await fs.mkdir(piSkillsHome, { recursive: true });
-  
-  const entries = await fs.readdir(skillsDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const source = path.join(skillsDir, entry.name);
-    const target = path.join(piSkillsHome, entry.name);
-    const existing = await fs.lstat(target).catch(() => null);
-    if (existing) continue;
+  for (const sourceDir of sourceDirs) {
+    const entries = await fs.readdir(sourceDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const source = path.join(sourceDir, entry.name);
+      const target = path.join(piSkillsHome, entry.name);
+      const existing = await fs.lstat(target).catch(() => null);
+      if (existing) continue;
 
-    try {
-      await fs.symlink(source, target);
-      await onLog(
-        "stderr",
-        `[paperclip] Injected Pi skill "${entry.name}" into ${piSkillsHome}\n`,
-      );
-    } catch (err) {
-      await onLog(
-        "stderr",
-        `[paperclip] Failed to inject Pi skill "${entry.name}" into ${piSkillsHome}: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
+      try {
+        await fs.symlink(source, target);
+        await onLog(
+          "stderr",
+          `[paperclip] Injected Pi skill "${entry.name}" into ${piSkillsHome}\n`,
+        );
+      } catch (err) {
+        await onLog(
+          "stderr",
+          `[paperclip] Failed to inject Pi skill "${entry.name}" into ${piSkillsHome}: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+      }
     }
   }
 }
@@ -134,7 +138,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   await ensureSessionsDir();
   
   // Inject skills
-  await ensurePiSkillsInjected(onLog);
+  await ensurePiSkillsInjected(
+    onLog,
+    typeof config.paperclipAssignedSkillsDir === "string" ? [config.paperclipAssignedSkillsDir] : [],
+  );
 
   // Build environment
   const envConfig = parseObject(config.env);

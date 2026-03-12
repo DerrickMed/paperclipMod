@@ -1,0 +1,1 @@
+ALTER TABLE "companies" ADD COLUMN "require_board_approval_for_closing_issues" boolean DEFAULT false NOT NULL;
